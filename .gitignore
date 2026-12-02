@@ -1,0 +1,9 @@
+/target/
+/.maven-cache/
+/.idea/
+*.iml
+/.vscode/
+.env
+.env.*
+!/.env.example
+*.log
