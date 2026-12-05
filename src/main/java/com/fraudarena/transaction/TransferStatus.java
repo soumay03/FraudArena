@@ -1,0 +1,6 @@
+package com.fraudarena.transaction;
+
+public enum TransferStatus {
+    COMPLETED,
+    FAILED
+}

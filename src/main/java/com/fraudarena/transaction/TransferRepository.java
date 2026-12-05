@@ -1,0 +1,15 @@
+package com.fraudarena.transaction;
+
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+import java.util.Optional;
+import java.util.UUID;
+
+interface TransferRepository extends JpaRepository<Transfer, Long> {
+
+    Optional<Transfer> findBySenderIdAndIdempotencyKey(long senderId, UUID idempotencyKey);
+
+    Page<Transfer> findBySenderIdOrReceiverId(long senderId, long receiverId, Pageable pageable);
+}

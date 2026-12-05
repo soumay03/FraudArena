@@ -15,7 +15,7 @@
     <artifactId>fraud-arena</artifactId>
     <version>0.0.1-SNAPSHOT</version>
     <name>Fraud Arena</name>
-    <description>A simulated payment system for evaluating fraud detection rules</description>
+    <description>A backend for simulated account-to-account money transfers</description>
 
     <properties>
         <java.version>21</java.version>
