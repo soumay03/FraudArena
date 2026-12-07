@@ -13,6 +13,7 @@ public record TransferRequest(
         @NotNull @Positive Long receiverId,
         @NotNull @Positive @Digits(integer = Money.INTEGER_DIGITS, fraction = Money.SCALE)
         BigDecimal amount,
-        @Pattern(regexp = "[A-Za-z0-9][A-Za-z0-9._:-]{0,99}") String deviceId
+        @Pattern(regexp = "[A-Za-z0-9][A-Za-z0-9._:-]{0,99}") String deviceId,
+        @Pattern(regexp = "[A-Za-z0-9][A-Za-z0-9_-]{0,19}") String locationCode
 ) {
 }

@@ -61,6 +61,15 @@ class Transfer {
     @Column(length = 100)
     private String deviceId;
 
+    @Column(length = 20)
+    private String locationCode;
+
+    private UUID simulationId;
+
+    private Instant challengeExpiresAt;
+
+    private Instant verifiedAt;
+
     @Enumerated(EnumType.STRING)
     @Column(length = 16)
     private FraudDecision.Outcome fraudOutcome;
@@ -74,20 +83,32 @@ class Transfer {
     @BatchSize(size = 32)
     private List<TransferRuleHit> triggeredRules = new ArrayList<>();
 
-    Transfer(long senderId, long receiverId, BigDecimal amount, UUID idempotencyKey,
-             String deviceId, Instant createdAt, TransferStatus status, TransferFailureReason failureReason,
-             FraudDecision decision) {
-        this.senderId = senderId;
-        this.receiverId = receiverId;
-        this.amount = amount;
+    Transfer(TransferRequest request, UUID idempotencyKey, UUID simulationId, Instant createdAt,
+             TransferStatus status, TransferFailureReason failureReason, FraudDecision decision,
+             Instant challengeExpiresAt) {
+        this.senderId = request.senderId();
+        this.receiverId = request.receiverId();
+        this.amount = request.amount().setScale(Money.SCALE);
         this.idempotencyKey = idempotencyKey;
-        this.deviceId = deviceId;
+        this.deviceId = request.deviceId();
+        this.locationCode = request.locationCode();
+        this.simulationId = simulationId;
         this.createdAt = createdAt;
+        this.challengeExpiresAt = challengeExpiresAt;
         this.status = status;
         this.failureReason = failureReason;
         this.fraudOutcome = decision.outcome();
         this.fraudScore = decision.score();
         decision.triggeredRules().stream().map(TransferRuleHit::new).forEach(triggeredRules::add);
+    }
+
+    void verify(Instant now) {
+        verifiedAt = now;
+    }
+
+    void resolve(TransferStatus status, TransferFailureReason failureReason) {
+        this.status = status;
+        this.failureReason = failureReason;
     }
 
     FraudDecision fraudDecision() {

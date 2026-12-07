@@ -1,124 +1,102 @@
 # Fraud Arena
 
-Fraud Arena is a Java 21 and Spring Boot backend for simulated account-to-account transfers with rule-based fraud scoring. Every account uses the same simulated currency with two decimal places.
+Fraud Arena is a Java 21 and Spring Boot backend for running synthetic fraud simulations. It uses fictional accounts, virtual balances, and a single PostgreSQL ledger. Use Swagger UI or Postman to run a scenario, review challenged transfers, and see where the rules flag legitimate activity or miss synthetic fraud.
 
-## Run the automated tests
+## Run against Supabase
 
-Set `JAVA_HOME` to your JDK 21 installation. From the project root in PowerShell, run the Maven Wrapper.
+1. In Supabase, open **Connect → Session pooler** on port `5432`. Copy the pooler host and the full `postgres.<project-ref>` username into a root `.env` using [.env.example](.env.example). The JDBC URL uses `jdbc:postgresql://<pooler-host>:5432/postgres?sslmode=require`. Put the database password in `FRAUD_ARENA_DB_PASSWORD` without URL encoding. The `postgres` profile loads `.env` as a Java properties file, so use unquoted values, escape literal backslashes, and remove any accidental trailing spaces or tabs. Spring preserves trailing whitespace in the password. [Supabase connection guide](https://supabase.com/docs/guides/database/connecting-to-postgres)
+2. Set the API passwords for the roles you want to enable. If you already have a `.env`, add the new keys to it. Shell or IDE environment variables can supply the same values. The application keeps API passwords and database credentials on the server.
+3. Start with Java 21 and run `.\mvnw.cmd spring-boot:run`. Flyway creates or upgrades the dedicated `fraud_arena` schema before JPA validates it. The database principal needs DDL permissions for that schema during migration.
+4. Open [Swagger UI](http://localhost:8080/swagger-ui.html) and use **Authorize** with HTTP Basic credentials. Postman uses the same credentials and **Body → raw → JSON** for POST requests. [Application health](http://localhost:8080/actuator/health)
+
+If you previously created `fraud_arena.accounts` and `fraud_arena.transfers` using the manual SQL instructions, set `FRAUD_ARENA_BASELINE_EXISTING=true` for the first Flyway run. Verify the connection points to the intended project's existing schema beforehand and remove the flag after the upgrade succeeds. V002 can run against databases where it was applied manually. V003 keeps balances and idempotency keys, imports one audit entry per existing transfer, caps old scores above 100, and gives older pending challenges a deadline of 15 minutes after their creation. Accounts created before authentication are accessible to `admin`. [Flyway baseline behavior](https://documentation.red-gate.com/flyway/reference/configuration/flyway-namespace/flyway-baseline-on-migrate-setting)
+
+| Username | Password variable | Access |
+| --- | --- | --- |
+| `operator` | `FRAUD_ARENA_OPERATOR_PASSWORD` | Own simulations, evaluation reports, and simulated verification |
+| `reviewer` | `FRAUD_ARENA_REVIEWER_PASSWORD` | Direct review queue and simulation transfer review |
+| `user` | `FRAUD_ARENA_USER_PASSWORD` | Own direct accounts, outgoing transfers, history, and verification |
+| `admin` | `FRAUD_ARENA_ADMIN_PASSWORD` | All operations, including access to legacy direct accounts |
+
+A blank password disables that principal. Passwords are BCrypt-hashed at startup. The server binds to loopback by default. For a remote deployment, set `FRAUD_ARENA_BIND_ADDRESS` as appropriate and serve the API over HTTPS. For a separate browser client, set `FRAUD_ARENA_ALLOWED_ORIGINS` to its exact origins. Keep `.env` and database credentials on the backend.
+
+## Run a simulation
+
+Authenticate as `operator` and send `POST /api/simulations`. Save the returned `id`.
+
+```json
+{
+  "name": "Fraud Arena demo",
+  "seed": 42,
+  "difficulty": "NORMAL",
+  "ticksPerSecond": 2,
+  "maxTicks": 60,
+  "population": [
+    {"profile": "SPEEDSTER", "count": 2, "frequency": 35, "intensity": 2},
+    {"profile": "CIRCULAR", "count": 1},
+    {"profile": "OCCASIONAL_HIGH_VALUE", "count": 1, "difficulty": "HARD"},
+    {"profile": "REGULAR_SHOPPER", "count": 3}
+  ]
+}
+```
+
+Send `POST /api/simulations/{id}/commands` with an action such as `{"action":"START"}`. The command endpoint also accepts `PAUSE`, `RESUME`, `STOP`, and `RESET`. Change the target speed with `{"action":"SET_SPEED","ticksPerSecond":5}`. RESET is available after stopping or completing a run. It returns a new READY session with the copied configuration and fresh accounts. The original remains accessible through history. Running sessions continue from their committed tick when the application restarts.
+
+| Request | Result |
+| --- | --- |
+| `GET /api/simulations?status=COMPLETED&page=0&size=20` | Filtered session history |
+| `GET /api/simulations/{id}` | Lifecycle status and current tick |
+| `GET /api/simulations/{id}/accounts` | Fictional balances in the session |
+| `GET /api/simulations/{id}/transfers?status=PENDING&page=0&size=20` | Transfer history filtered by settlement state |
+| `GET /api/simulations/{id}/report` | Decision counts, precision, recall, false-positive rate, outcomes by bot, and rule hit counts |
+
+Omitting `population` creates one bot of each of the 17 profiles. The synthetic fraud profiles are `SPEEDSTER`, `HIGH_VALUE`, `ACCOUNT_TAKEOVER`, `CARD_TESTING`, `MONEY_MULE`, `CIRCULAR`, `STRUCTURING`, `DORMANT`, and `COORDINATED`. The legitimate profiles are `REGULAR_SHOPPER`, `HIGH_INCOME`, `FREQUENT_SHOPPER`, `BUSINESS`, `SALARY_RECIPIENT`, `OCCASIONAL_HIGH_VALUE`, `NEW_CUSTOMER`, and `INFREQUENT_USER`. Frequency is the chance of an action each tick after any required warmup (1–100 percent). Intensity scales the synthetic amount (1–5). Each profile can override the session's `EASY`, `NORMAL`, or `HARD` difficulty. A session supports up to 40 bots, 1,000 ticks, and a target speed of 1–10 ticks per second.
+
+For a reproducible comparison, run the same seed, ordered population, difficulty, and fraud configuration without manual intervention. Bot activity and risk evaluation use a virtual clock. Verification, manual actions, and challenge expiry use a wall clock, so the final settlement statuses can differ when review timing differs. Metrics treat CHALLENGE and BLOCK as flagged and use the initial decision. A ratio with no denominator is returned as `null`.
+
+## Try a direct transfer and review
+
+1. As `user`, create two accounts using `POST /api/accounts`. Use `{"ownerName":"Asha","openingBalance":30000.00}` and `{"ownerName":"Ravi","openingBalance":0.00}`. Save both IDs.
+2. Send `POST /api/transfers` with `{"senderId":1,"receiverId":2,"amount":10000.00,"deviceId":"demo-phone","locationCode":"REGION_A"}`, substituting the account IDs. Set the `Idempotency-Key` header to a fresh UUID. With the default rules and fresh accounts, this returns HTTP 202, `PENDING`, and a score of 40. Record the transfer ID.
+3. As the sender, send `POST /api/transfers/{id}/verify` with `{"passed":true}`. This simulates a passed verification.
+4. As `reviewer`, send `POST /api/transfers/{id}/review` with `{"decision":"APPROVE","reason":"Fictional verification reviewed"}`. To reject a pending transfer, send `REJECT` with a reason. The review queue is `GET /api/transfers?status=PENDING`.
+5. Check `GET /api/transfers/{id}/audit`, `GET /api/accounts/{accountId}`, and the paginated `GET /api/accounts/{accountId}/transactions`. Resubmitting the original request and UUID returns the same transfer ID and risk assessment, with its current settlement status. Changing the payload while reusing the key yields HTTP 409.
+
+For simulation transfers, use the same verify, review, and audit endpoints under `/api/simulations/{simulationId}/transfers/{transferId}`. The operator verifies and the reviewer acts on the queue.
+
+| Score | Decision | Effect |
+| --- | --- | --- |
+| 0–39 | ALLOW | Executes atomically if funds and receiver capacity permit |
+| 40–69 | CHALLENGE | Leaves balances untouched pending successful verification and approval |
+| 70–100 | BLOCK | Records the blocked attempt and its reasons with no balance change |
+
+A challenge holds no funds. Approval rechecks the deadline and current account balances under lock. A verification failure or reviewer rejection closes the challenge as REJECTED. Pending challenges expire after `arena.review.ttl` (15 minutes by default).
+
+## Rule configuration
+
+Override the inclusive thresholds in [application.properties](src/main/resources/application.properties) or through Spring Boot configuration. Use `fraud.weights[LOCATION]=0` to deactivate a rule or any value from 1 to 100 to replace its point contribution. Rule hits show the applied points and an explanation. The cumulative score is capped at 100.
+
+| Rule | Default points |
+| --- | --- |
+| AMOUNT | 40 for amounts of 10,000 or more |
+| VELOCITY | 50 beginning with the sixth attempt within five virtual or wall-clock minutes |
+| DEVICE, LOCATION | 30, 25 for a departure from the completed-transfer baseline |
+| FAILED_ATTEMPTS, DUPLICATE | 30, 20 |
+| RELATIONSHIP, CIRCULAR, COORDINATION | 25, 45, 45 |
+| NEW_ACCOUNT, DORMANCY | 25, 45 |
+| SPENDING, BEHAVIOR, TIMING | 25, 20, 15 |
+
+## Architecture and verification
+
+- The bot strategy layer produces transfer requests using seeded random number generators. Workers plan bot actions concurrently. A transaction applies one session tick in stable order and commits balances, outcomes, audit entries, evaluation labels, and the session cursor together.
+- The transfer service uses the same balance checks for immediate settlement and approvals. It locks the account rows in ascending ID order. A separate lock on the pending transfer protects against duplicate approvals and expiry races.
+- The `RiskAssessment` interface takes monetary amounts and observable account signals. Simulation labels live in the evaluation ledger and are read only by reporting. Future models can implement the same assessment interface.
+- Spring Security applies role and ownership checks. The direct endpoints exclude simulation accounts, and simulation endpoints check the session scope. PostgreSQL foreign keys bind simulation transfers to accounts in that session.
+
+Run the suite using Java 21.
 
 ```powershell
-.\mvnw.cmd --version
-.\mvnw.cmd clean verify
+.\mvnw.cmd '-Dmaven.repo.local=.maven-cache' --no-transfer-progress clean verify
 ```
 
-Plain JUnit tests exercise the fraud rules and decision thresholds. The H2 integration tests cover the database migration, stored decisions, pending and blocked attempts, concurrent transfers, duplicate requests, and rollback. The test profile applies the baseline and migration scripts automatically. Supabase credentials are unnecessary for this command.
-
-If Maven cannot write to its default cache, run `.\mvnw.cmd '-Dmaven.repo.local=.maven-cache' clean verify`. The same option works with `spring-boot:run`. On macOS or Linux, use `./mvnw`.
-
-## Set up Supabase
-
-1. In your Supabase project's **SQL Editor**, run the entire [fraud detection migration](src/main/resources/db/migrations/V002__fraud_detection.sql) before starting this version of the app. For a fresh database, run [schema.sql](src/main/resources/schema.sql) first. The migration keeps existing balances and transfer history. Existing transfers have an empty fraud decision because they predate scoring. The application validates its mappings at startup.
-2. In the dashboard's **Connect** dialog, select **Session pooler** on port `5432`. Copy the exact pooler host and username shown. [Supabase connection guide](https://supabase.com/docs/guides/database/connecting-to-postgres)
-3. If the project already has a root `.env`, fill in or check its existing values. Otherwise, create one with `Copy-Item .env.example .env`. Git ignores `.env`. You can also set the same variables in your shell or IDE, which take precedence.
-
-   | Variable | Value |
-   | --- | --- |
-   | `FRAUD_ARENA_DB_URL` | `jdbc:postgresql://<pooler-host>:5432/postgres?sslmode=require` |
-   | `FRAUD_ARENA_DB_USERNAME` | The username shown in **Connect**, typically `postgres.<project-ref>` |
-   | `FRAUD_ARENA_DB_PASSWORD` | Your Supabase project’s database password |
-
-   Spring Boot reads `.env` as a Java properties file. Use unquoted `KEY=value` lines and write `\\` for a literal backslash.
-4. From the project root, run `.\mvnw.cmd spring-boot:run`. Open `http://localhost:8080/actuator/health` and confirm HTTP `200` with status `UP`. Use `/api/health` for a basic application check.
-
-## Try the API in Postman
-
-Set a Postman variable named `baseUrl` to `http://localhost:8080`. For POST requests, select **Body → raw → JSON**.
-
-### 1. Create two accounts
-
-Send `POST {{baseUrl}}/api/accounts` twice with these bodies.
-
-```json
-{"ownerName":"Asha","openingBalance":1000.00}
-```
-
-```json
-{"ownerName":"Ravi","openingBalance":100.00}
-```
-
-Each response is `201 Created` and includes `id`, `ownerName`, and `balance`. Save the returned IDs as the Postman variables `senderId` and `receiverId`.
-
-### 2. Transfer money
-
-Send `POST {{baseUrl}}/api/transfers`. Set `Idempotency-Key` to `cfe6771c-3114-4e33-bd91-4b00e2440340` in the **Headers** tab.
-
-```text
-{"senderId":{{senderId}},"receiverId":{{receiverId}},"amount":250.00}
-```
-
-Expect `201 Created` with `status: COMPLETED`, the transaction ID, and a UTC timestamp. Resend the same request and key. Expect `200 OK` and the same transaction ID. Reuse the key with a changed amount and expect `409 Conflict` with code `IDEMPOTENCY_KEY_CONFLICT`.
-
-### 3. Check balances and history
-
-| Request | Expected result |
-| --- | --- |
-| `GET {{baseUrl}}/api/accounts/{{senderId}}` | Balance `750.00` |
-| `GET {{baseUrl}}/api/accounts/{{receiverId}}` | Balance `350.00` |
-| `GET {{baseUrl}}/api/accounts/{{senderId}}/transactions?page=0&size=20` | One completed transaction after the transfer and its replay |
-
-History includes incoming and outgoing transactions, newest first. The response contains `transactions`, `page`, `size`, `totalElements`, and `totalPages`. Page numbering starts at zero. The page size defaults to 20 and accepts 1–100.
-
-### 4. Check failures
-
-- Send a transfer of `800.00` with a new UUID key. Expect `409 Conflict`, `status: FAILED`, and `failureReason: INSUFFICIENT_FUNDS`. Verify the two balances and look for the failed entry in history. The same key replays this decline. Use a new key for a new attempt.
-- Send a transfer with the sender as the receiver. Expect `400 Bad Request` with code `SELF_TRANSFER`.
-- Try an amount of `1.001` or a missing `Idempotency-Key` for a `400`. Try a positive account ID that does not exist for a `404`.
-
-After the checks, restart the app and fetch the same history from Supabase to confirm the data survives a restart.
-
-## Try fraud decisions in Postman
-
-Create a fresh sender with an opening balance of `30000.00` and a fresh receiver with an opening balance of `0.00`. Update `senderId` and `receiverId` in Postman. Send the following request to `POST {{baseUrl}}/api/transfers` and use a fresh UUID in `Idempotency-Key` for each new transfer.
-
-```text
-{"senderId":{{senderId}},"receiverId":{{receiverId}},"amount":5.00,"deviceId":"demo-phone-a"}
-```
-
-Send these requests in order using the same two accounts.
-
-| Amount | Device ID | Expected fraud decision | HTTP and transfer status |
-| --- | --- | --- | --- |
-| `5.00` | `demo-phone-a` | `ALLOW`, score 0 | `201 COMPLETED` |
-| `10000.00` | `demo-phone-a` | `CHALLENGE`, score 40 from `AMOUNT` | `202 PENDING` |
-| `10000.00` | `demo-phone-b` | `BLOCK`, score 70 from `AMOUNT` and `DEVICE` | `403 BLOCKED` |
-
-Fetch both balances and the sender's history. The balances should be `29995.00` and `5.00`, and history should show all three attempts. Each scored transfer includes `fraudDecision` with `outcome`, `score`, and `triggeredRules`. Each triggered rule includes `ruleId`, `points`, and `explanation`.
-
-To verify idempotency, resend the same body and key for the pending and blocked attempts. Each replay returns the original outcome and transfer ID, and history still has three entries. Changing the device ID while keeping the same key returns `409 IDEMPOTENCY_KEY_CONFLICT`. A pending transfer reserves no funds and stays pending until a challenge-resolution feature is added.
-
-To verify velocity, use a new funded sender and send six small outgoing transfers within five minutes using six different keys. The first five should complete. The sixth should return `202 PENDING` with `VELOCITY` and 50 points. Replays do not count as new attempts.
-
-## Fraud configuration
-
-The following defaults are in [application.properties](src/main/resources/application.properties). To tune them for a demo, override the properties in your environment or IDE, then restart the application.
-
-| Property | Default |
-| --- | --- |
-| `fraud.challenge-threshold` | `30` |
-| `fraud.block-threshold` | `70` |
-| `fraud.amount.threshold` | `10000.00` |
-| `fraud.amount.points` | `40` |
-| `fraud.velocity.window` | `5m` |
-| `fraud.velocity.attempt-threshold` | `6` |
-| `fraud.velocity.points` | `50` |
-| `fraud.device.points` | `30` |
-
-Each threshold is inclusive. Velocity counts the current attempt and previously recorded outgoing attempts in the window, including pending, blocked, and declined transfers. `deviceId` is an optional, case-sensitive simulated identifier. It starts with a letter or digit and can contain letters, digits, periods, underscores, colons, or hyphens, up to 100 characters. Missing device data contributes zero points. Only completed outgoing transfers with a device ID establish familiarity.
-
-## Design decisions
-
-- **Feature-based layers.** The `account` module owns account creation and retrieval. The `transaction` module coordinates transfers and history. Controllers validate HTTP input and return DTOs. Services apply the rules and set transaction boundaries. Spring Data repositories handle persistence.
-- **Strategy pattern.** Each fraud rule scores a single signal from the amount and the account context. Spring supplies the rules to `FraudEngine`. The engine sums their points and maps the score to a decision. Adding a rule requires a new strategy implementation and its tests.
-- **Atomic scoring and balance updates.** A transfer locks both account rows in ascending ID order. The service reads recent attempts and device history under the sender lock so concurrent requests see prior committed attempts. One `@Transactional` method commits the transfer, fraud decision, triggered rules, and any balance updates. [PostgreSQL row locking](https://www.postgresql.org/docs/current/explicit-locking.html)
-- **Idempotency.** The database makes each UUID key unique per sender. The service checks the key before scoring so a replay sees the original decision even after device history or configuration changes. Use a fresh key for each intended transfer.
-- **Decision and transfer status.** `ALLOW` permits the existing balance checks to run, so it can result in `COMPLETED` or `FAILED`. `CHALLENGE` maps to `PENDING` and `BLOCK` maps to `BLOCKED`. The latter two persist their explanations while leaving both balances unchanged.
+The default test profile uses H2 and exercises Flyway migrations, transfer concurrency and rollback, challenge resolution, seeded replay, fraud rule scoring, and role and session boundaries. The Supabase connection uses the separate PostgreSQL profile.

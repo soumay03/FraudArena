@@ -45,7 +45,8 @@ class MoneyTransferTests {
 
     @BeforeEach
     void setUpClient() {
-        client = RestClient.create("http://localhost:" + port);
+        client = RestClient.builder().baseUrl("http://localhost:" + port)
+                .defaultHeaders(headers -> headers.setBasicAuth("admin", "test-admin-password")).build();
     }
 
     @Test
@@ -298,26 +299,26 @@ class MoneyTransferTests {
         assertThat(transfer(sender, receiver, "5.00", UUID.randomUUID(), "phone-a").status()).isEqualTo(201);
         assertThat(transfer(sender, receiver, "5.00", UUID.randomUUID(), "phone-a").status()).isEqualTo(201);
 
-        var challenge = transfer(sender, receiver, "5.00", UUID.randomUUID(), "phone-b");
-        assertThat(challenge.status()).isEqualTo(202);
-        assertFraud(challenge.body(), "CHALLENGE", 30, "DEVICE");
+        var unfamiliarDevice = transfer(sender, receiver, "5.00", UUID.randomUUID(), "phone-b");
+        assertThat(unfamiliarDevice.status()).isEqualTo(201);
+        assertFraud(unfamiliarDevice.body(), "ALLOW", 30, "DEVICE");
 
         var key = UUID.randomUUID();
-        var blocked = transfer(sender, receiver, "10000.00", key, "phone-b");
-        var replay = transfer(sender, receiver, "10000.00", key, "phone-b");
+        var blocked = transfer(sender, receiver, "10000.00", key, "phone-c");
+        var replay = transfer(sender, receiver, "10000.00", key, "phone-c");
 
         assertThat(blocked.status()).isEqualTo(403);
         assertThat(blocked.body().get("status").asString()).isEqualTo("BLOCKED");
-        assertFraud(blocked.body(), "BLOCK", 70, "AMOUNT", "DEVICE");
+        assertFraud(blocked.body(), "BLOCK", 95, "AMOUNT", "DEVICE", "SPENDING");
         assertThat(replay).isEqualTo(blocked);
-        assertBalance(sender, "29990.00");
-        assertBalance(receiver, "10.00");
+        assertBalance(sender, "29985.00");
+        assertBalance(receiver, "15.00");
         var history = history(receiver);
         assertThat(history.get("totalElements").asInt()).isEqualTo(4);
         assertThat(history.get("transactions").get(0)).isEqualTo(blocked.body());
         assertThat(jdbc.queryForList("""
                 SELECT points FROM fraud_arena.transfer_rule_hits WHERE transfer_id = ? ORDER BY rule_id
-                """, Integer.class, blocked.body().get("id").asLong())).containsExactly(40, 30);
+                """, Integer.class, blocked.body().get("id").asLong())).containsExactly(40, 30, 25);
     }
 
     @Test
@@ -378,6 +379,59 @@ class MoneyTransferTests {
         assertThat(history(sender).get("transactions").get(0)).isEqualTo(result.body());
         assertBalance(sender, "80.00");
         assertBalance(receiver, "20.00");
+    }
+
+    @Test
+    void requiresVerificationAndSettlesConcurrentApprovalsExactlyOnce() throws Exception {
+        long sender = createAccount("Review sender", "30000.00");
+        long receiver = createAccount("Review receiver", "0.00");
+        var key = UUID.randomUUID();
+        long id = transfer(sender, receiver, "10000.00", key).body().get("id").asLong();
+        String reviewPath = "/api/transfers/" + id + "/review";
+        var approval = Map.of("decision", "APPROVE", "reason", "Fictional customer verified");
+
+        assertThat(post(reviewPath, approval).status()).isEqualTo(409);
+        assertThat(post("/api/transfers/" + id + "/verify", Map.of("passed", true)).status()).isEqualTo(200);
+        var approvals = concurrently(() -> post(reviewPath, approval), () -> post(reviewPath, approval));
+        assertThat(approvals).extracting(ApiResponse::status).containsExactlyInAnyOrder(200, 409);
+        var replay = transfer(sender, receiver, "10000.00", key);
+        assertThat(replay.body().get("status").asString()).isEqualTo("COMPLETED");
+        assertFraud(replay.body(), "CHALLENGE", 40, "AMOUNT");
+        assertBalance(sender, "20000.00");
+        assertBalance(receiver, "10000.00");
+        assertThat(jdbc.queryForList("SELECT action FROM fraud_arena.transfer_audit WHERE transfer_id = ? ORDER BY id",
+                String.class, id)).containsExactly("ASSESSED", "VERIFIED", "REVIEW_APPROVED");
+    }
+
+    @Test
+    void revalidatesFundsAtApprovalAndNeverSettlesExpiredOrRejectedChallenges() {
+        long sender = createAccount("Unreserved sender", "15000.00");
+        long receiver = createAccount("Unreserved receiver", "0.00");
+        long pending = transfer(sender, receiver, "10000.00", UUID.randomUUID()).body().get("id").asLong();
+        long rejected = transfer(sender, receiver, "10010.00", UUID.randomUUID()).body().get("id").asLong();
+        long expired = transfer(sender, receiver, "10020.00", UUID.randomUUID()).body().get("id").asLong();
+        assertThat(transfer(sender, receiver, "7000.00", UUID.randomUUID()).status()).isEqualTo(201);
+        assertThat(post("/api/transfers/" + pending + "/verify", Map.of("passed", true)).status()).isEqualTo(200);
+        var failure = post("/api/transfers/" + pending + "/review", Map.of("decision", "APPROVE", "reason", "Checked"));
+        assertThat(failure.body().get("status").asString()).isEqualTo("FAILED");
+        assertThat(failure.body().get("failureReason").asString()).isEqualTo("INSUFFICIENT_FUNDS");
+
+        var rejection = post("/api/transfers/" + rejected + "/review",
+                Map.of("decision", "REJECT", "reason", "Fictional verification failed"));
+        assertThat(rejection.body().get("status").asString()).isEqualTo("REJECTED");
+        jdbc.update("UPDATE fraud_arena.transfers SET challenge_expires_at = ? WHERE id = ?",
+                Timestamp.from(Instant.now().minusSeconds(1)), expired);
+        var expiry = post("/api/transfers/" + expired + "/verify", Map.of("passed", true));
+        assertThat(expiry.status()).isIn(200, 409);
+        assertThat(jdbc.queryForObject("SELECT status FROM fraud_arena.transfers WHERE id = ?", String.class, expired))
+                .isEqualTo("EXPIRED");
+        assertBalance(sender, "8000.00");
+        assertBalance(receiver, "7000.00");
+    }
+
+    private ApiResponse post(String path, Map<String, ?> body) {
+        return client.post().uri(path).body(body).exchange((request, response) ->
+                new ApiResponse(response.getStatusCode().value(), JSON.readTree(response.bodyTo(String.class))));
     }
 
     private void assertFraud(JsonNode body, String outcome, int score, String... triggeredRules) {

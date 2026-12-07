@@ -4,5 +4,7 @@ public enum TransferStatus {
     COMPLETED,
     FAILED,
     PENDING,
-    BLOCKED
+    BLOCKED,
+    REJECTED,
+    EXPIRED
 }
