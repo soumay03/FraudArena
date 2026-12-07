@@ -1,6 +1,6 @@
 # Fraud Arena
 
-Fraud Arena is a Java 21 and Spring Boot backend for simulated account-to-account transfers. Every account uses the same simulated currency with two decimal places.
+Fraud Arena is a Java 21 and Spring Boot backend for simulated account-to-account transfers with rule-based fraud scoring. Every account uses the same simulated currency with two decimal places.
 
 ## Run the automated tests
 
@@ -11,13 +11,13 @@ Set `JAVA_HOME` to your JDK 21 installation. From the project root in PowerShell
 .\mvnw.cmd clean verify
 ```
 
-The tests exercise the HTTP API, JPA mappings, and database behavior with in-memory H2. They cover successful and declined transfers, validation, history, concurrent spending, duplicate requests, and rollback after a database failure. Supabase credentials are unnecessary for this command. Mockito is useful for isolating individual business rules. Keep integration tests for transactions and locking because those behaviors depend on the database.
+Plain JUnit tests exercise the fraud rules and decision thresholds. The H2 integration tests cover the database migration, stored decisions, pending and blocked attempts, concurrent transfers, duplicate requests, and rollback. The test profile applies the baseline and migration scripts automatically. Supabase credentials are unnecessary for this command.
 
 If Maven cannot write to its default cache, run `.\mvnw.cmd '-Dmaven.repo.local=.maven-cache' clean verify`. The same option works with `spring-boot:run`. On macOS or Linux, use `./mvnw`.
 
 ## Set up Supabase
 
-1. Open your Supabase project's **SQL Editor** and run [schema.sql](src/main/resources/schema.sql) once. It creates the `fraud_arena` schema, account and transfer tables, constraints, and indexes. The application validates its mappings at startup. The H2 test profile runs the same script automatically.
+1. In your Supabase project's **SQL Editor**, run the entire [fraud detection migration](src/main/resources/db/migrations/V002__fraud_detection.sql) before starting this version of the app. For a fresh database, run [schema.sql](src/main/resources/schema.sql) first. The migration keeps existing balances and transfer history. Existing transfers have an empty fraud decision because they predate scoring. The application validates its mappings at startup.
 2. In the dashboard's **Connect** dialog, select **Session pooler** on port `5432`. Copy the exact pooler host and username shown. [Supabase connection guide](https://supabase.com/docs/guides/database/connecting-to-postgres)
 3. If the project already has a root `.env`, fill in or check its existing values. Otherwise, create one with `Copy-Item .env.example .env`. Git ignores `.env`. You can also set the same variables in your shell or IDE, which take precedence.
 
@@ -76,9 +76,49 @@ History includes incoming and outgoing transactions, newest first. The response 
 
 After the checks, restart the app and fetch the same history from Supabase to confirm the data survives a restart.
 
+## Try fraud decisions in Postman
+
+Create a fresh sender with an opening balance of `30000.00` and a fresh receiver with an opening balance of `0.00`. Update `senderId` and `receiverId` in Postman. Send the following request to `POST {{baseUrl}}/api/transfers` and use a fresh UUID in `Idempotency-Key` for each new transfer.
+
+```text
+{"senderId":{{senderId}},"receiverId":{{receiverId}},"amount":5.00,"deviceId":"demo-phone-a"}
+```
+
+Send these requests in order using the same two accounts.
+
+| Amount | Device ID | Expected fraud decision | HTTP and transfer status |
+| --- | --- | --- | --- |
+| `5.00` | `demo-phone-a` | `ALLOW`, score 0 | `201 COMPLETED` |
+| `10000.00` | `demo-phone-a` | `CHALLENGE`, score 40 from `AMOUNT` | `202 PENDING` |
+| `10000.00` | `demo-phone-b` | `BLOCK`, score 70 from `AMOUNT` and `DEVICE` | `403 BLOCKED` |
+
+Fetch both balances and the sender's history. The balances should be `29995.00` and `5.00`, and history should show all three attempts. Each scored transfer includes `fraudDecision` with `outcome`, `score`, and `triggeredRules`. Each triggered rule includes `ruleId`, `points`, and `explanation`.
+
+To verify idempotency, resend the same body and key for the pending and blocked attempts. Each replay returns the original outcome and transfer ID, and history still has three entries. Changing the device ID while keeping the same key returns `409 IDEMPOTENCY_KEY_CONFLICT`. A pending transfer reserves no funds and stays pending until a challenge-resolution feature is added.
+
+To verify velocity, use a new funded sender and send six small outgoing transfers within five minutes using six different keys. The first five should complete. The sixth should return `202 PENDING` with `VELOCITY` and 50 points. Replays do not count as new attempts.
+
+## Fraud configuration
+
+The following defaults are in [application.properties](src/main/resources/application.properties). To tune them for a demo, override the properties in your environment or IDE, then restart the application.
+
+| Property | Default |
+| --- | --- |
+| `fraud.challenge-threshold` | `30` |
+| `fraud.block-threshold` | `70` |
+| `fraud.amount.threshold` | `10000.00` |
+| `fraud.amount.points` | `40` |
+| `fraud.velocity.window` | `5m` |
+| `fraud.velocity.attempt-threshold` | `6` |
+| `fraud.velocity.points` | `50` |
+| `fraud.device.points` | `30` |
+
+Each threshold is inclusive. Velocity counts the current attempt and previously recorded outgoing attempts in the window, including pending, blocked, and declined transfers. `deviceId` is an optional, case-sensitive simulated identifier. It starts with a letter or digit and can contain letters, digits, periods, underscores, colons, or hyphens, up to 100 characters. Missing device data contributes zero points. Only completed outgoing transfers with a device ID establish familiarity.
+
 ## Design decisions
 
 - **Feature-based layers.** The `account` module owns account creation and retrieval. The `transaction` module coordinates transfers and history. Controllers validate HTTP input and return DTOs. Services apply the rules and set transaction boundaries. Spring Data repositories handle persistence.
-- **Atomic balance updates.** A transfer locks the two account rows in increasing ID order before reading or changing balances. Concurrent debits from the same account have to wait, and consistent lock ordering prevents opposite-direction transfers from acquiring those rows in reverse order. JPA tracks changes to both accounts, and one `@Transactional` method commits them with the transfer row. A database failure rolls the work back. [PostgreSQL row locking](https://www.postgresql.org/docs/current/explicit-locking.html)
-- **Idempotency.** Each request carries a UUID. A database constraint makes the key unique per sender. The service checks that key while holding the sender's row lock, so a concurrent retry can return the committed outcome. Use a fresh key for each intended transfer.
-- **Exact amounts and explicit outcomes.** Java uses `BigDecimal` and PostgreSQL uses `NUMERIC(19, 2)`. Validation rejects invalid amounts and the database enforces a nonnegative balance. History records `COMPLETED` transfers and business declines as `FAILED`. Validation errors, missing accounts, and self-transfers are rejected before a history entry is saved.
+- **Strategy pattern.** Each fraud rule scores a single signal from the amount and the account context. Spring supplies the rules to `FraudEngine`. The engine sums their points and maps the score to a decision. Adding a rule requires a new strategy implementation and its tests.
+- **Atomic scoring and balance updates.** A transfer locks both account rows in ascending ID order. The service reads recent attempts and device history under the sender lock so concurrent requests see prior committed attempts. One `@Transactional` method commits the transfer, fraud decision, triggered rules, and any balance updates. [PostgreSQL row locking](https://www.postgresql.org/docs/current/explicit-locking.html)
+- **Idempotency.** The database makes each UUID key unique per sender. The service checks the key before scoring so a replay sees the original decision even after device history or configuration changes. Use a fresh key for each intended transfer.
+- **Decision and transfer status.** `ALLOW` permits the existing balance checks to run, so it can result in `COMPLETED` or `FAILED`. `CHALLENGE` maps to `PENDING` and `BLOCK` maps to `BLOCKED`. The latter two persist their explanations while leaving both balances unchanged.

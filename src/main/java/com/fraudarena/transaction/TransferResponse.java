@@ -1,5 +1,7 @@
 package com.fraudarena.transaction;
 
+import com.fraudarena.fraud.FraudDecision;
+
 import java.math.BigDecimal;
 import java.time.Instant;
 
@@ -10,11 +12,13 @@ public record TransferResponse(
         BigDecimal amount,
         Instant createdAt,
         TransferStatus status,
-        TransferFailureReason failureReason
+        TransferFailureReason failureReason,
+        FraudDecision fraudDecision
 ) {
 
     static TransferResponse from(Transfer transfer) {
         return new TransferResponse(transfer.getId(), transfer.getSenderId(), transfer.getReceiverId(),
-                transfer.getAmount(), transfer.getCreatedAt(), transfer.getStatus(), transfer.getFailureReason());
+                transfer.getAmount(), transfer.getCreatedAt(), transfer.getStatus(), transfer.getFailureReason(),
+                transfer.fraudDecision());
     }
 }

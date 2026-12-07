@@ -30,10 +30,12 @@ class TransferController {
             @RequestHeader("Idempotency-Key") UUID idempotencyKey,
             @Valid @RequestBody TransferRequest request) {
         var result = transfers.transfer(request, idempotencyKey);
-        if (result.transfer().status() == TransferStatus.FAILED) {
-            return ResponseEntity.status(HttpStatus.CONFLICT).body(result.transfer());
-        }
-        var status = result.replayed() ? HttpStatus.OK : HttpStatus.CREATED;
+        var status = switch (result.transfer().status()) {
+            case COMPLETED -> result.replayed() ? HttpStatus.OK : HttpStatus.CREATED;
+            case FAILED -> HttpStatus.CONFLICT;
+            case PENDING -> HttpStatus.ACCEPTED;
+            case BLOCKED -> HttpStatus.FORBIDDEN;
+        };
         return ResponseEntity.status(status).body(result.transfer());
     }
 

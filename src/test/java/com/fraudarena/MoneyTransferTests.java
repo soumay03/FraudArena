@@ -13,7 +13,10 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
+import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -55,6 +58,7 @@ class MoneyTransferTests {
         assertThat(result.status()).isEqualTo(201);
         var body = result.body();
         assertThat(body.get("status").asString()).isEqualTo("COMPLETED");
+        assertFraud(body, "ALLOW", 0);
         assertThat(body.get("senderId").asLong()).isEqualTo(sender);
         assertThat(body.get("receiverId").asLong()).isEqualTo(receiver);
         assertThat(body.get("amount").decimalValue()).isEqualByComparingTo("35.75");
@@ -80,6 +84,7 @@ class MoneyTransferTests {
         assertThat(result.status()).isEqualTo(409);
         assertThat(result.body().get("status").asString()).isEqualTo("FAILED");
         assertThat(result.body().get("failureReason").asString()).isEqualTo("INSUFFICIENT_FUNDS");
+        assertFraud(result.body(), "ALLOW", 0);
         assertBalance(sender, "5.00");
         assertBalance(receiver, "60.00");
         assertThat(history(sender).get("transactions").get(0)).isEqualTo(result.body());
@@ -135,6 +140,8 @@ class MoneyTransferTests {
         assertThat(postTransfer(validBody, "not-a-uuid").status()).isEqualTo(400);
         var fractionalId = Map.<String, Object>of("senderId", sender + 0.5, "receiverId", receiver, "amount", 10);
         assertThat(postTransfer(fractionalId, UUID.randomUUID().toString()).status()).isEqualTo(400);
+        assertThat(transfer(sender, receiver, "10.00", UUID.randomUUID(), "invalid device id").status())
+                .isEqualTo(400);
         assertThat(get("/api/accounts/0").status()).isEqualTo(400);
         assertThat(get("/api/accounts/" + sender + "/transactions?size=101").status()).isEqualTo(400);
         assertThat(history(sender).get("totalElements").asInt()).isZero();
@@ -250,6 +257,142 @@ class MoneyTransferTests {
         assertBalance(receiver, "40.00");
     }
 
+    @Test
+    void concurrentChallengeRetriesKeepOriginalDecisionWhenDeviceHistoryChanges() throws Exception {
+        long sender = createAccount("Amount sender", "30000.00");
+        long receiver = createAccount("Amount receiver", "0.00");
+        UUID key = UUID.randomUUID();
+
+        var results = concurrently(
+                () -> transfer(sender, receiver, "10000.00", key, "pending-device"),
+                () -> transfer(sender, receiver, "10000.00", key, "pending-device"));
+
+        assertThat(results).extracting(ApiResponse::status).containsExactly(202, 202);
+        var pending = results.getFirst().body();
+        assertThat(results.getLast().body()).isEqualTo(pending);
+        assertThat(pending.get("status").asString()).isEqualTo("PENDING");
+        assertFraud(pending, "CHALLENGE", 40, "AMOUNT");
+        assertBalance(sender, "30000.00");
+        assertBalance(receiver, "0.00");
+        assertThat(history(sender).get("totalElements").asInt()).isEqualTo(1);
+
+        var completed = transfer(sender, receiver, "1.00", UUID.randomUUID(), "first-completed-device");
+        assertThat(completed.status()).isEqualTo(201);
+        assertFraud(completed.body(), "ALLOW", 0);
+
+        var replay = transfer(sender, receiver, "10000.00", key, "pending-device");
+        assertThat(replay.status()).isEqualTo(202);
+        assertThat(replay.body()).isEqualTo(pending);
+        var conflict = transfer(sender, receiver, "10000.00", key, "first-completed-device");
+        assertThat(conflict.status()).isEqualTo(409);
+        assertThat(conflict.body().get("code").asString()).isEqualTo("IDEMPOTENCY_KEY_CONFLICT");
+        assertThat(history(sender).get("transactions").get(1)).isEqualTo(pending);
+        assertBalance(sender, "29999.00");
+        assertBalance(receiver, "1.00");
+    }
+
+    @Test
+    void unfamiliarDeviceCombinesWithAmountToBlockAndPersistsBothReasons() {
+        long sender = createAccount("Device sender", "30000.00");
+        long receiver = createAccount("Device receiver", "0.00");
+        assertThat(transfer(sender, receiver, "5.00", UUID.randomUUID(), "phone-a").status()).isEqualTo(201);
+        assertThat(transfer(sender, receiver, "5.00", UUID.randomUUID(), "phone-a").status()).isEqualTo(201);
+
+        var challenge = transfer(sender, receiver, "5.00", UUID.randomUUID(), "phone-b");
+        assertThat(challenge.status()).isEqualTo(202);
+        assertFraud(challenge.body(), "CHALLENGE", 30, "DEVICE");
+
+        var key = UUID.randomUUID();
+        var blocked = transfer(sender, receiver, "10000.00", key, "phone-b");
+        var replay = transfer(sender, receiver, "10000.00", key, "phone-b");
+
+        assertThat(blocked.status()).isEqualTo(403);
+        assertThat(blocked.body().get("status").asString()).isEqualTo("BLOCKED");
+        assertFraud(blocked.body(), "BLOCK", 70, "AMOUNT", "DEVICE");
+        assertThat(replay).isEqualTo(blocked);
+        assertBalance(sender, "29990.00");
+        assertBalance(receiver, "10.00");
+        var history = history(receiver);
+        assertThat(history.get("totalElements").asInt()).isEqualTo(4);
+        assertThat(history.get("transactions").get(0)).isEqualTo(blocked.body());
+        assertThat(jdbc.queryForList("""
+                SELECT points FROM fraud_arena.transfer_rule_hits WHERE transfer_id = ? ORDER BY rule_id
+                """, Integer.class, blocked.body().get("id").asLong())).containsExactly(40, 30);
+    }
+
+    @Test
+    void countsDeclinesAndSerializesConcurrentAttemptsAtTheVelocityBoundary() throws Exception {
+        long sender = createAccount("Frequent sender", "100.00");
+        long receiver = createAccount("Frequent receiver", "0.00");
+        assertThat(transfer(sender, receiver, "101.00", UUID.randomUUID()).status()).isEqualTo(409);
+        for (int attempt = 0; attempt < 3; attempt++) {
+            assertThat(transfer(sender, receiver, "1.00", UUID.randomUUID()).status()).isEqualTo(201);
+        }
+
+        var results = concurrently(
+                () -> transfer(sender, receiver, "1.00", UUID.randomUUID()),
+                () -> transfer(sender, receiver, "1.00", UUID.randomUUID()));
+
+        assertThat(results).extracting(ApiResponse::status).containsExactlyInAnyOrder(201, 202);
+        var pending = results.stream().filter(result -> result.status() == 202).findFirst().orElseThrow();
+        assertFraud(pending.body(), "CHALLENGE", 50, "VELOCITY");
+        assertBalance(sender, "96.00");
+        assertBalance(receiver, "4.00");
+        assertThat(history(sender).get("totalElements").asInt()).isEqualTo(6);
+    }
+
+    @Test
+    void velocityIgnoresIncomingAndOlderOutgoingTransfers() {
+        long sender = createAccount("Window sender", "50.00");
+        long receiver = createAccount("Window receiver", "50.00");
+        var old = transfer(sender, receiver, "1.00", UUID.randomUUID());
+        jdbc.update("UPDATE fraud_arena.transfers SET created_at = ? WHERE id = ?",
+                Timestamp.from(Instant.now().minus(6, ChronoUnit.MINUTES)), old.body().get("id").asLong());
+        assertThat(transfer(receiver, sender, "1.00", UUID.randomUUID()).status()).isEqualTo(201);
+
+        for (int attempt = 0; attempt < 5; attempt++) {
+            var result = transfer(sender, receiver, "1.00", UUID.randomUUID());
+            assertThat(result.status()).isEqualTo(201);
+            assertFraud(result.body(), "ALLOW", 0);
+        }
+        var result = transfer(sender, receiver, "1.00", UUID.randomUUID());
+        assertThat(result.status()).isEqualTo(202);
+        assertFraud(result.body(), "CHALLENGE", 50, "VELOCITY");
+    }
+
+    @Test
+    void replaysLegacyTransfersWithoutScoringOrMovingMoneyAgain() {
+        long sender = createAccount("Legacy sender", "80.00");
+        long receiver = createAccount("Legacy receiver", "20.00");
+        var key = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO fraud_arena.transfers
+                    (sender_id, receiver_id, amount, created_at, status, idempotency_key)
+                VALUES (?, ?, 20, CURRENT_TIMESTAMP, 'COMPLETED', ?)
+                """, sender, receiver, key);
+
+        var result = transfer(sender, receiver, "20.00", key);
+
+        assertThat(result.status()).isEqualTo(200);
+        assertThat(result.body().get("fraudDecision").isNull()).isTrue();
+        assertThat(history(sender).get("transactions").get(0)).isEqualTo(result.body());
+        assertBalance(sender, "80.00");
+        assertBalance(receiver, "20.00");
+    }
+
+    private void assertFraud(JsonNode body, String outcome, int score, String... triggeredRules) {
+        var decision = body.get("fraudDecision");
+        assertThat(decision.get("outcome").asString()).isEqualTo(outcome);
+        assertThat(decision.get("score").asInt()).isEqualTo(score);
+        assertThat(decision.get("triggeredRules")).hasSize(triggeredRules.length);
+        for (int index = 0; index < triggeredRules.length; index++) {
+            var hit = decision.get("triggeredRules").get(index);
+            assertThat(hit.get("ruleId").asString()).isEqualTo(triggeredRules[index]);
+            assertThat(hit.get("points").asInt()).isPositive();
+            assertThat(hit.get("explanation").asString()).isNotBlank();
+        }
+    }
+
     private long createAccount(String name, String openingBalance) {
         var result = postAccount(name, new BigDecimal(openingBalance));
         assertThat(result.status()).isEqualTo(201);
@@ -264,6 +407,12 @@ class MoneyTransferTests {
 
     private ApiResponse transfer(long sender, long receiver, String amount, UUID key) {
         return postTransfer(requestBody(sender, receiver, amount), key.toString());
+    }
+
+    private ApiResponse transfer(long sender, long receiver, String amount, UUID key, String deviceId) {
+        var body = new HashMap<>(requestBody(sender, receiver, amount));
+        body.put("deviceId", deviceId);
+        return postTransfer(body, key.toString());
     }
 
     private Map<String, Object> requestBody(long sender, long receiver, String amount) {
