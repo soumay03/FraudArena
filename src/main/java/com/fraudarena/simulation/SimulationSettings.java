@@ -24,7 +24,7 @@ public final class SimulationSettings {
 
     public enum Difficulty { EASY, NORMAL, HARD }
 
-    public enum Action { START, PAUSE, RESUME, STOP, RESET, SET_SPEED }
+    public enum Action { START, PAUSE, RESUME, STOP, RESET, SET_SPEED, STEP }
 
     public enum Profile {
         SPEEDSTER(true, 35), HIGH_VALUE(true, 15), ACCOUNT_TAKEOVER(true, 30), CARD_TESTING(true, 25),
@@ -50,7 +50,7 @@ public final class SimulationSettings {
 
     public record Population(@NotNull Profile profile, @Min(1) @Max(MAX_BOTS) int count,
                              @Min(1) @Max(100) Integer frequency, @Min(1) @Max(5) Integer intensity,
-                             Difficulty difficulty) {
+                             Difficulty difficulty, Boolean enabled) {
     }
 
     public record Command(@NotNull Action action, @Min(1) @Max(10) Integer ticksPerSecond) {
@@ -60,6 +60,14 @@ public final class SimulationSettings {
                           int currentTick, Status status, Instant createdAt, UUID resetFrom) {
     }
 
-    record Bot(int slot, Profile profile, long accountId, int frequency, int intensity, Difficulty difficulty) {
+    public record BotUpdate(@NotNull Boolean enabled, @Min(1) @Max(100) int frequency,
+                            @Min(1) @Max(5) int intensity, @NotNull Difficulty difficulty) {
+    }
+
+    record Bot(int slot, Profile profile, long accountId, int frequency, int intensity, Difficulty difficulty,
+               boolean enabled) {
+        public boolean isAttacker() {
+            return profile.syntheticFraud;
+        }
     }
 }

@@ -1,6 +1,8 @@
 package com.fraudarena.simulation;
 
 import com.fraudarena.account.AccountService;
+import com.fraudarena.fraud.FraudProperties;
+import com.fraudarena.fraud.RiskPolicy;
 import com.fraudarena.security.Caller;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -35,12 +37,14 @@ class SimulationService {
     private final SimulationRepository simulations;
     private final SimulationLedger ledger;
     private final AccountService accounts;
+    private final FraudProperties properties;
+    private final SimulationWorker worker;
 
     @Transactional
     public Session create(Create config, Caller caller) {
         var population = config.population() == null ? defaultPopulation() : config.population();
         validatePopulation(population);
-        return create(config, population, caller.name(), null);
+        return create(config, population, caller.name(), null, properties.defaultPolicy());
     }
 
     @Transactional
@@ -49,21 +53,22 @@ class SimulationService {
         if (speedCommand != (command.ticksPerSecond() != null)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Supply ticksPerSecond only with SET_SPEED.");
         }
-        var simulation = simulations.findByIdForUpdate(id)
-                .filter(row -> caller.admin() || caller.name().equals(row.getOwnerPrincipal()))
-                .orElseThrow(SimulationService::notFound);
+        var simulation = lockOwned(id, caller);
         if (command.action() == Action.RESET) {
             if (simulation.getStatus() != STOPPED && simulation.getStatus() != COMPLETED) {
                 throw Simulation.conflict("Stop the simulation before resetting it.");
             }
             var population = ledger.bots(id).stream()
-                    .map(bot -> new Population(bot.profile(), 1, bot.frequency(), bot.intensity(), bot.difficulty()))
+                    .map(bot -> new Population(bot.profile(), 1, bot.frequency(), bot.intensity(), bot.difficulty(), bot.enabled()))
                     .toList();
             var config = new Create(simulation.getName(), simulation.getSeed(), simulation.getDifficulty(),
                     simulation.getTicksPerSecond(), simulation.getMaxTicks(), population);
-            return create(config, population, simulation.getOwnerPrincipal(), id);
+            return create(config, population, simulation.getOwnerPrincipal(), id, simulation.policy(properties.defaultPolicy()));
         }
         simulation.command(command, Instant.now());
+        if (command.action() == Action.STEP) {
+            worker.applyTick(simulation);
+        }
         log.atInfo().addKeyValue("simulationId", id).addKeyValue("action", command.action())
                 .addKeyValue("status", simulation.getStatus()).addKeyValue("actor", caller.name())
                 .log("Simulation command applied");
@@ -90,8 +95,45 @@ class SimulationService {
                 .map(Simulation::response);
     }
 
-    private Session create(Create config, List<Population> population, String owner, UUID resetFrom) {
-        var simulation = simulations.saveAndFlush(new Simulation(config, owner, resetFrom, Instant.now()));
+    @Transactional(readOnly = true)
+    public Settings settings(UUID id, Caller caller) {
+        var simulation = simulations.findById(id)
+                .filter(row -> caller.admin() || caller.name().equals(row.getOwnerPrincipal()))
+                .orElseThrow(SimulationService::notFound);
+        var defaults = properties.defaultPolicy();
+        return new Settings(simulation.policy(defaults), defaults, ledger.bots(id));
+    }
+
+    @Transactional
+    public void changePolicy(UUID id, RiskPolicy policy, Caller caller) {
+        var simulation = lockOwned(id, caller);
+        simulation.requireEditable();
+        if (!properties.defaultPolicy().weights().keySet().equals(policy.weights().keySet())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Supply a weight for each known rule.");
+        }
+        simulation.setPolicy(policy);
+    }
+
+    @Transactional
+    public void changeBot(UUID id, int slot, BotUpdate update, Caller caller) {
+        lockOwned(id, caller).requireEditable();
+        if (!ledger.updateBot(id, slot, update)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Bot slot was not found.");
+        }
+    }
+
+    record Settings(RiskPolicy policy, RiskPolicy defaults, List<Bot> bots) {}
+
+    private Simulation lockOwned(UUID id, Caller caller) {
+        return simulations.findByIdForUpdate(id)
+                .filter(row -> caller.admin() || caller.name().equals(row.getOwnerPrincipal()))
+                .orElseThrow(SimulationService::notFound);
+    }
+
+    private Session create(Create config, List<Population> population, String owner, UUID resetFrom, RiskPolicy policy) {
+        var simulation = new Simulation(config, owner, resetFrom, Instant.now());
+        simulation.setPolicy(policy);
+        simulation = simulations.saveAndFlush(simulation);
         var id = simulation.getId();
         for (var wallet : BotStrategy.Wallet.values()) {
             long account = accounts.createSimulationAccount(id, "Fictional wallet " + (wallet.ordinal() + 1),
@@ -114,7 +156,7 @@ class SimulationService {
                 };
                 long account = accounts.createSimulationAccount(id, "Fictional user " + (slot + 1),
                         balance, EPOCH.minus(age, ChronoUnit.DAYS));
-                ledger.addBot(id, new Bot(slot, profile, account, frequency, intensity, difficulty));
+                ledger.addBot(id, new Bot(slot, profile, account, frequency, intensity, difficulty, !Boolean.FALSE.equals(group.enabled())));
                 slot++;
             }
         }
@@ -136,7 +178,7 @@ class SimulationService {
     }
 
     private static List<Population> defaultPopulation() {
-        return Arrays.stream(Profile.values()).map(profile -> new Population(profile, 1, null, null, null)).toList();
+        return Arrays.stream(Profile.values()).map(profile -> new Population(profile, 1, null, null, null, true)).toList();
     }
 
     private static ResponseStatusException notFound() {

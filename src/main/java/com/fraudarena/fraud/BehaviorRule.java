@@ -40,6 +40,10 @@ enum BehaviorRule implements FraudRule {
         this.matches = matches;
     }
 
+    int points() {
+        return points;
+    }
+
     @Override
     public RuleResult evaluate(BigDecimal amount, AccountContext context) {
         return new RuleResult(name(), matches.test(amount, context.signals()) ? points : 0, explanation);

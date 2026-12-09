@@ -45,13 +45,14 @@ class SecurityConfiguration {
                 .httpBasic(Customizer.withDefaults())
                 .authorizeHttpRequests(routes -> routes
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/health", "/actuator/health", "/swagger-ui.html",
+                        .requestMatchers(HttpMethod.GET, "/", "/index.html", "/assets/**", "/arena-icon.svg",
+                                "/api/health", "/actuator/health", "/swagger-ui.html",
                                 "/swagger-ui/**", "/v3/api-docs/**", "/v3/api-docs.yaml").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/transfers/*/review").hasAnyRole("ADMIN", "REVIEWER")
                         .requestMatchers(HttpMethod.POST, "/api/simulations/*/transfers/*/review")
                         .hasAnyRole("ADMIN", "REVIEWER")
                         .requestMatchers(HttpMethod.POST, "/api/simulations", "/api/simulations/*/commands",
-                                "/api/simulations/*/transfers/*/verify").hasAnyRole("ADMIN", "OPERATOR")
+                                "/api/simulations/*/settings/**", "/api/simulations/*/transfers/*/verify").hasAnyRole("ADMIN", "OPERATOR")
                         .requestMatchers("/api/simulations/**").hasAnyRole("ADMIN", "OPERATOR", "REVIEWER")
                         .requestMatchers(HttpMethod.POST, "/api/accounts", "/api/transfers", "/api/transfers/*/verify")
                         .hasAnyRole("ADMIN", "USER", "OPERATOR")
@@ -86,7 +87,7 @@ class SecurityConfiguration {
         cors.setAllowedOrigins(Arrays.stream(allowedOrigins.split(","))
                 .map(String::strip).filter(origin -> !origin.isEmpty()).toList());
         cors.setAllowedMethods(List.of("GET", "POST", "OPTIONS"));
-        cors.setAllowedHeaders(List.of("Authorization", "Content-Type", "Idempotency-Key"));
+        cors.setAllowedHeaders(List.of("Authorization", "Content-Type", "Idempotency-Key", "X-Requested-With"));
         cors.setExposedHeaders(List.of("Location"));
         var source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/api/**", cors);

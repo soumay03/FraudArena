@@ -1,5 +1,6 @@
 package com.fraudarena.simulation;
 
+import com.fraudarena.fraud.FraudProperties;
 import com.fraudarena.transaction.TransferService;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
@@ -25,6 +26,7 @@ class SimulationWorker {
     private final SimulationLedger ledger;
     private final BotStrategies strategies;
     private final TransferService transfers;
+    private final FraudProperties properties;
     private final ForkJoinPool planners = new ForkJoinPool(4);
 
     List<SimulationRepository.ScheduledTick> scheduledTicks() {
@@ -37,13 +39,20 @@ class SimulationWorker {
         if (!simulation.isDue(dispatchedAt)) {
             return;
         }
+        applyTick(simulation);
+    }
+
+    // Both callers hold the session row lock for the full tick transaction.
+    void applyTick(Simulation simulation) {
+        var simulationId = simulation.getId();
+        var policy = simulation.policy(properties.defaultPolicy());
         var startedAt = Instant.now();
         int tick = simulation.getCurrentTick();
         long seed = simulation.getSeed();
         var bots = ledger.bots(simulationId);
         var wallets = ledger.wallets(simulationId);
         // Planners perform no I/O. The session transaction applies results in slot and action order.
-        var plans = planners.submit(() -> bots.parallelStream()
+        var plans = planners.submit(() -> bots.parallelStream().filter(Bot::enabled)
                 .map(bot -> new Plan(bot, strategies.plan(seed, bot, tick, wallets)))
                 .toList()).join();
 
@@ -54,7 +63,7 @@ class SimulationWorker {
                 int ordinal = tick * MAX_BOTS * MAX_EVENTS_PER_BOT + offset;
                 var virtualTime = EPOCH.plusSeconds(60L * tick).plusNanos(TimeUnit.MICROSECONDS.toNanos(offset));
                 var key = UUID.nameUUIDFromBytes((simulationId + ":" + ordinal).getBytes(StandardCharsets.UTF_8));
-                var result = transfers.simulate(simulationId, intent.request(), key, virtualTime);
+                var result = transfers.simulate(simulationId, intent.request(), key, virtualTime, policy);
                 ledger.record(simulationId, ordinal, result.transfer().id(), plan.bot(), intent.syntheticFraud());
             }
         }

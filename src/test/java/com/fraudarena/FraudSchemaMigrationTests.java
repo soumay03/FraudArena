@@ -18,8 +18,19 @@ class FraudSchemaMigrationTests {
 
     @Test
     void upgradesExistingTransfersAndKeepsTheirOriginalOutcomeAndIdempotencyKey() {
+        String mainUrl = System.getenv("ARENA_TEST_DB_URL");
         var database = new SingleConnectionDataSource(
                 "jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=PostgreSQL", "sa", "", true);
+        if (mainUrl != null && mainUrl.startsWith("jdbc:postgresql:")) {
+            String legacyUrl = System.getenv("ARENA_TEST_LEGACY_DB_URL");
+            assertThat(legacyUrl).as("Use a second empty PostgreSQL database for the upgrade test")
+                    .startsWith("jdbc:postgresql:").isNotEqualTo(mainUrl);
+            database = new SingleConnectionDataSource(legacyUrl, System.getenv("ARENA_TEST_DB_USERNAME"),
+                    System.getenv("ARENA_TEST_DB_PASSWORD"), true);
+            assertThat(new JdbcTemplate(database).queryForObject(
+                    "select count(*) from information_schema.schemata where schema_name = 'fraud_arena'", Integer.class))
+                    .as("Legacy upgrade fixture requires a fresh database").isZero();
+        }
         try {
             new ResourceDatabasePopulator(new ClassPathResource("db/migrations/V001__accounts_and_transfers.sql"))
                     .execute(database);
@@ -58,6 +69,9 @@ class FraudSchemaMigrationTests {
             assertThat((BigDecimal) original.get("amount")).isEqualByComparingTo("20.00");
             assertThat(original.get("fraud_outcome")).isNull();
             assertThat(original.get("fraud_score")).isNull();
+            assertThat(jdbc.queryForObject("select count(decision_latency_nanos) from fraud_arena.transfers", Long.class)).isZero();
+            assertThat(jdbc.queryForObject("select balance from fraud_arena.accounts where id=1", BigDecimal.class))
+                    .isEqualByComparingTo("80");
             assertThat(jdbc.queryForObject("""
                     SELECT COUNT(*) FROM fraud_arena.transfers
                     WHERE idempotency_key = ? AND challenge_expires_at > created_at

@@ -1,62 +1,81 @@
-﻿import { useState } from 'react'
-import { Archive, ArrowDownToLine, ArrowRight, CalendarDays, LineChart as LineIcon } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { ArrowDownToLine, ArrowRight, Plus } from 'lucide-react'
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { Empty, PageHeading, PanelHeader } from '@/components/dashboard'
+import { Empty, LoadState, PageHeading, Pagination, PanelHeader, StatusBadge } from '@/components/dashboard'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { count, date, downloadReport, money, percent, summarize, type Session } from '@/simulation'
-import { SessionSummary } from './operations'
+import { ArenaApi, errorMessage, useData, type Action } from '@/api'
+import { date, percent, title, type Metrics, type Report, type Session, type SessionPage } from '@/simulation'
+import { Evaluation } from './overview'
 
-function accuracy(totals: ReturnType<typeof summarize>) {
-  return totals.total ? (totals.detected + totals.total - totals.fraud - totals.falsePositives) / totals.total : null
+export function CreateSession({ api, run, busy, onSelect }: { api: ArenaApi; run: Action; busy: boolean; onSelect: (session: Session) => void }) {
+  const [name, setName] = useState('')
+  return <Card className="threshold-panel"><PanelHeader title="Create a simulation" description="A new run starts ready. Configure its bots and rules before the first tick." />
+    <form className="create-form" onSubmit={e => {
+      e.preventDefault()
+      const form = new FormData(e.currentTarget)
+      void run(async () => {
+        const session = await api.post<Session>('/simulations', { name: name.trim(), seed: Number(form.get('seed')),
+          difficulty: form.get('difficulty'), ticksPerSecond: Number(form.get('speed')), maxTicks: Number(form.get('ticks')) })
+        onSelect(session)
+      }, 'Simulation created.')
+    }}>
+      <label className="field">Session name<input className="number-control" maxLength={100} required value={name} onChange={e => setName(e.target.value)} /></label>
+      <label className="field">Seed<input className="number-control" type="number" name="seed" required step="1" min={Number.MIN_SAFE_INTEGER} max={Number.MAX_SAFE_INTEGER} defaultValue="42" /></label>
+      <label className="field">Difficulty<select className="select-control" name="difficulty" defaultValue="NORMAL">{['EASY','NORMAL','HARD'].map(d => <option key={d} value={d}>{title(d)}</option>)}</select></label>
+      <label className="field">Tick limit<input className="number-control" type="number" name="ticks" required min="1" max="1000" defaultValue="60" /></label>
+      <label className="field">Ticks per second<input className="number-control" type="number" name="speed" required min="1" max="10" defaultValue="2" /></label>
+      <Button type="submit" disabled={busy || !name.trim()}><Plus size={16} /> Create session</Button>
+    </form></Card>
 }
-export function SimulationHistory({ history, onInvestigate }: { history: Session[]; onInvestigate: (id: string) => void }) {
-  const [selected, setSelected] = useState(history[0]?.id)
-  const session = history.find(item => item.id === selected) ?? history[0]
-  const data = history.map(item => ({ item, totals: summarize(item.transactions) }))
-  const trend = [...data].reverse().map(({ item, totals }) => ({
-    id: item.id,
-    Accuracy: accuracy(totals) === null ? null : 100 * accuracy(totals)!,
-    Detection: totals.detectionRate === null ? null : 100 * totals.detectionRate,
-  }))
-  return <>
-    <PageHeading eyebrow="SIMULATION REPORTS" title="Simulation history" description="Compare completed sessions, explore accuracy trends, and download results."
-      actions={session && <Button variant="outline" onClick={() => downloadReport(session)}><ArrowDownToLine size={16} /> Export selected session</Button>} />
-    {session ? <>
-      <div className="history-grid">
-        <Card>
-          <PanelHeader title="Detection accuracy trend" description="Accuracy and fraud detection rate by completed session" action={<LineIcon size={18} className="muted" />} />
-          <div className="history-chart" role="img" aria-label="Trends in accuracy and fraud detection by session">
-            <ResponsiveContainer width="100%" height="100%" minWidth={0} initialDimension={{ width: 440, height: 200 }}>
-              <LineChart data={trend} margin={{ top: 8, right: 16, left: -5, bottom: 8 }}>
-                <CartesianGrid vertical={false} stroke="#26323e" strokeDasharray="3 5" />
-                <XAxis dataKey="id" tickLine={false} axisLine={false} tick={{ fill: '#8e9eb1', fontSize: 11 }} />
-                <YAxis domain={[0, 100]} tickFormatter={value => value + '%'} tickLine={false} axisLine={false} tick={{ fill: '#8e9eb1', fontSize: 11 }} />
-                <Tooltip contentStyle={{ background: '#141d27', border: '1px solid #303c4b', borderRadius: 8 }} itemStyle={{ color: '#edf3fa' }}
-                  formatter={value => typeof value === 'number' ? value.toFixed(1) + '%' : '—'} />
-                <Line type="monotone" dataKey="Accuracy" stroke="#40dfbd" strokeWidth={2.5} dot={{ r: 4 }} isAnimationActive={false} />
-                <Line type="monotone" dataKey="Detection" stroke="#8ea8ff" strokeWidth={2} dot={{ r: 4 }} isAnimationActive={false} />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-          <div className="chart-legend history-legend"><span><i style={{ background: '#40dfbd' }} /> Accuracy</span><span><i style={{ background: '#8ea8ff' }} /> Fraud detection rate</span></div>
-        </Card>
-        <SessionSummary session={session} />
-      </div>
-      <Card className="table-panel">
-        <PanelHeader title="Completed sessions" description="Performance comparison" action={<Archive size={18} className="muted" />} />
-        <div className="table-wrap"><table><thead><tr><th>Session</th><th>Completed</th><th>Transfers</th><th>Detection rate</th><th>Accuracy</th><th>Prevented</th><th><span className="sr-only">Actions</span></th></tr></thead>
-          <tbody>{data.map(({ item, totals }) => <tr key={item.id} data-selected={item.id === session.id}>
-            <td><button className="transaction-link" onClick={() => setSelected(item.id)} aria-pressed={item.id === session.id}>
-              <span className="transaction-icon"><CalendarDays size={15} /></span><span><strong>{item.name}</strong><small>{item.id}</small></span>
-            </button></td>
-            <td className="no-wrap muted">{date(item.ended ?? item.started)}</td>
-            <td className="mono">{count(totals.total)}</td><td className="mono">{percent(totals.detectionRate)}</td>
-            <td className="mono">{percent(accuracy(totals))}</td><td className="amount">{money(totals.prevented)}</td>
-            <td><div className="table-actions"><Button variant="ghost" size="icon" aria-label={'Investigate ' + item.id} onClick={() => onInvestigate(item.id)}><ArrowRight size={16} /></Button>
-              <Button variant="ghost" size="icon" aria-label={'Download ' + item.id} onClick={() => downloadReport(item)}><ArrowDownToLine size={16} /></Button></div></td>
-          </tr>)}</tbody></table></div>
-      </Card>
-    </> : <Card><Empty title="No completed sessions" detail="End a simulation to view its report here." /></Card>}
+
+export function SimulationHistory({ api, run, busy, operator, revision, onSelect, onInvestigate }: {
+  api: ArenaApi; run: Action; busy: boolean; operator: boolean; revision: number; onSelect: (session: Session) => void; onInvestigate: (session: Session) => void
+}) {
+  const [page, setPage] = useState(0)
+  const [filter, setFilter] = useState('')
+  const [selected, setSelected] = useState('')
+  const path = '/simulations?page=' + page + '&size=5' + (filter ? '&status=' + filter : '')
+  const sessions = useData<SessionPage>(api, path, revision, 10000)
+  const ids = sessions.data?.simulations.map(s => s.id).join(',') ?? ''
+  const [reports, setReports] = useState<{ key: string; metrics?: Record<string, Metrics>; error?: string }>({ key: '' })
+  useEffect(() => {
+    if (!operator || !ids) return
+    const controller = new AbortController()
+    const load = async () => {
+      try {
+        const pairs = await Promise.all(ids.split(',').map(async id =>
+          [id, (await api.get<Report>('/simulations/' + id + '/report', controller.signal)).overall] as const))
+        if (!controller.signal.aborted) setReports({ key: ids, metrics: Object.fromEntries(pairs) })
+      } catch (e) {
+        if (!controller.signal.aborted) setReports({ key: ids, error: errorMessage(e) })
+      }
+    }
+    void load()
+    return () => controller.abort()
+  }, [api, ids, operator, sessions.data, revision])
+  const rows = sessions.data?.simulations ?? []
+  const current = rows.find(s => s.id === selected) ?? rows[0]
+  const metrics = reports.key === ids ? reports.metrics : undefined
+  const trend = [...rows].reverse().map(s => ({ name: s.name, accuracy: metrics?.[s.id]?.detectionAccuracy, recall: metrics?.[s.id]?.recall }))
+  return <><PageHeading eyebrow="SIMULATION REPORTS" title="Simulation history" description="Open a saved run, compare results, or export its transfers." />
+    <Card className="table-panel"><PanelHeader title="Sessions" action={<select className="select-control" aria-label="Filter sessions" value={filter} onChange={e => { setFilter(e.target.value); setPage(0) }}>
+      <option value="">All states</option>{['READY','RUNNING','PAUSED','STOPPED','COMPLETED'].map(s => <option key={s} value={s}>{title(s)}</option>)}</select>} />
+      <LoadState error={sessions.error || (reports.key === ids ? reports.error : undefined)} loading={!sessions.data} />
+      {sessions.data && <>{rows.length ? <div className="table-wrap"><table><thead><tr><th>Session</th><th>Created</th><th>Status</th><th>Tick</th>{operator && <th>Accuracy</th>}<th>Actions</th></tr></thead>
+        <tbody>{rows.map(s => <tr key={s.id} data-selected={s.id === current?.id}><td><button className="transaction-link" onClick={() => setSelected(s.id)}>{s.name}</button></td>
+          <td>{date(s.createdAt)}</td><td><StatusBadge status={s.status} /></td><td>{s.currentTick} / {s.maxTicks}</td>{operator && <td>{percent(metrics?.[s.id]?.detectionAccuracy ?? null)}</td>}
+          <td><div className="table-actions"><Button variant="outline" size="sm" onClick={() => onSelect(s)}>Open <ArrowRight size={14} /></Button>
+            <Button variant="ghost" size="sm" onClick={() => onInvestigate(s)}>Investigate</Button>{operator && <Button variant="ghost" size="icon" aria-label={'Download ' + s.name}
+              disabled={busy} onClick={() => void run(() => api.export(s.id))}><ArrowDownToLine size={15} /></Button>}</div></td></tr>)}</tbody></table></div> : <Empty title="No matching sessions" />}
+        <Pagination result={sessions.data} onPage={setPage} /></>}
+    </Card>
+    {operator && current && metrics && <><Card><PanelHeader title="Performance by session" description="Accuracy and recall for sessions on this page" />
+      <div className="history-chart" role="img" aria-label="Session accuracy and recall"><ResponsiveContainer width="100%" height="100%" minWidth={0}>
+        <LineChart data={trend}><CartesianGrid vertical={false} stroke="#26323e" /><XAxis dataKey="name" tick={{ fill: '#8e9eb1', fontSize: 11 }} />
+          <YAxis domain={[0,1]} tickFormatter={n => percent(n)} width={64} /><Tooltip formatter={n => typeof n === 'number' ? percent(n) : '—'} />
+          <Line dataKey="accuracy" name="Accuracy" stroke="#40dfbd" isAnimationActive={false} /><Line dataKey="recall" name="Recall" stroke="#8ea8ff" isAnimationActive={false} /></LineChart>
+      </ResponsiveContainer></div></Card><h2>{current.name}</h2><Evaluation metrics={metrics[current.id]} /></>}
+    {operator && <CreateSession api={api} run={run} busy={busy} onSelect={onSelect} />}
   </>
 }

@@ -20,24 +20,33 @@ class SimulationLedger {
     void addBot(UUID simulationId, Bot bot) {
         jdbc.sql("""
                 insert into fraud_arena.simulation_bots
-                    (simulation_id, slot, profile, account_id, frequency, intensity, difficulty)
-                values (:simulation, :slot, :profile, :account, :frequency, :intensity, :difficulty)
+                    (simulation_id, slot, profile, account_id, frequency, intensity, difficulty, enabled)
+                values (:simulation, :slot, :profile, :account, :frequency, :intensity, :difficulty, :enabled)
                 """)
                 .param("simulation", simulationId).param("slot", bot.slot()).param("profile", bot.profile().name())
                 .param("account", bot.accountId()).param("frequency", bot.frequency()).param("intensity", bot.intensity())
-                .param("difficulty", bot.difficulty().name()).update();
+                .param("difficulty", bot.difficulty().name()).param("enabled", bot.enabled()).update();
     }
 
     List<Bot> bots(UUID simulationId) {
         return jdbc.sql("""
-                select slot, profile, account_id, frequency, intensity, difficulty from fraud_arena.simulation_bots
+                select slot, profile, account_id, frequency, intensity, difficulty, enabled from fraud_arena.simulation_bots
                 where simulation_id = :simulation order by slot
                 """)
                 .param("simulation", simulationId)
                 .query((row, index) -> new Bot(row.getInt("slot"), Profile.valueOf(row.getString("profile")),
                         row.getLong("account_id"), row.getInt("frequency"), row.getInt("intensity"),
-                        Difficulty.valueOf(row.getString("difficulty"))))
+                        Difficulty.valueOf(row.getString("difficulty")), row.getBoolean("enabled")))
                 .list();
+    }
+
+    boolean updateBot(UUID id, int slot, SimulationSettings.BotUpdate update) {
+        return jdbc.sql("""
+                update fraud_arena.simulation_bots set frequency = :frequency, intensity = :intensity,
+                       difficulty = :difficulty, enabled = :enabled where simulation_id = :id and slot = :slot
+                """).param("id", id).param("slot", slot).param("frequency", update.frequency())
+                .param("intensity", update.intensity()).param("difficulty", update.difficulty().name())
+                .param("enabled", update.enabled()).update() == 1;
     }
 
     void addWallet(UUID simulationId, int slot, long accountId) {

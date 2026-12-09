@@ -16,25 +16,29 @@ public class FraudEngine implements RiskAssessment {
     private final List<FraudRule> rules;
     private final FraudProperties properties;
 
-    @Override
     public FraudDecision evaluate(BigDecimal amount, AccountContext context) {
+        return evaluate(amount, context, properties.defaultPolicy());
+    }
+
+    @Override
+    public FraudDecision evaluate(BigDecimal amount, AccountContext context, RiskPolicy policy) {
         var triggeredRules = Stream.concat(rules.stream(), Arrays.stream(BehaviorRule.values()))
                 .map(rule -> rule.evaluate(amount, context))
                 .filter(result -> result.points() > 0)
                 .map(result -> new RuleResult(result.ruleId(),
-                        properties.weights().getOrDefault(result.ruleId(), result.points()), result.explanation()))
+                        policy.weights().getOrDefault(result.ruleId(), result.points()), result.explanation()))
                 .filter(result -> result.points() > 0)
                 .sorted(Comparator.comparing(RuleResult::ruleId))
                 .toList();
         long score = Math.min(100, triggeredRules.stream().mapToLong(RuleResult::points).sum());
-        return new FraudDecision(outcomeFor(score), score, triggeredRules);
+        return new FraudDecision(outcomeFor(score, policy), score, triggeredRules);
     }
 
-    private FraudDecision.Outcome outcomeFor(long score) {
-        if (score >= properties.blockThreshold()) {
+    private FraudDecision.Outcome outcomeFor(long score, RiskPolicy policy) {
+        if (score >= policy.blockThreshold()) {
             return FraudDecision.Outcome.BLOCK;
         }
-        if (score >= properties.challengeThreshold()) {
+        if (score >= policy.challengeThreshold()) {
             return FraudDecision.Outcome.CHALLENGE;
         }
         return FraudDecision.Outcome.ALLOW;

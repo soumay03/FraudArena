@@ -1,111 +1,90 @@
-﻿import { useState, type FormEvent } from 'react'
-import { Activity, Bot as BotIcon, Check, CircleAlert, Crosshair, Gauge, RotateCcw, Save, ShieldCheck, Zap } from 'lucide-react'
-import { Badge, PageHeading, PanelHeader, StatusBadge } from '@/components/dashboard'
+import { useState } from 'react'
+import { Bot as BotIcon, Crosshair, RotateCcw, Save } from 'lucide-react'
+import { Badge, LoadState, PageHeading, PanelHeader } from '@/components/dashboard'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { count, defaultRules, defaultThresholds, percent, type Bot, type Rule, type Thresholds, type Workspace } from '@/simulation'
+import { useData, type SessionView } from '@/api'
+import { count, finished, percent, title, type Bot, type Difficulty, type Policy, type Settings } from '@/simulation'
 
-function Toggle({ checked, label, onChange }: { checked: boolean; label: string; onChange: (checked: boolean) => void }) {
-  return <button type="button" className="switch" role="switch" aria-label={label} aria-checked={checked} onClick={() => onChange(!checked)}><span /></button>
-}
-
-export function BotManagement({ workspace, onChange }: { workspace: Workspace; onChange: (bot: Bot) => void }) {
-  const [filter, setFilter] = useState<'All bots' | 'Attacker' | 'Legitimate'>('All bots')
-  const { bots, session } = workspace
-  const visible = bots.filter(bot => filter === 'All bots' || filter === bot.kind)
+export function BotManagement({ view }: { view: SessionView }) {
+  const { api, session, revision } = view
+  const settings = useData<Settings>(api, '/simulations/' + session.id + '/settings', revision)
+  const [filter, setFilter] = useState('All')
+  const bots = settings.data?.bots.filter(bot => filter === 'All' || bot.attacker === (filter === 'Attacker'))
   return <>
-    <PageHeading eyebrow="SIMULATION SETUP" title="Bot management" description="Manage the synthetic actors generating transactions in your simulation." />
-    <div className="section-toolbar">
-      <div className="section-label"><h2>Bot profiles</h2><Badge tone="teal" dot>{bots.filter(bot => bot.enabled).length} enabled</Badge></div>
-      <div className="segmented" aria-label="Filter bot profiles">
-        {(['All bots', 'Attacker', 'Legitimate'] as const).map(category => <button key={category} aria-pressed={filter === category} onClick={() => setFilter(category)}>{category}</button>)}
-      </div>
-    </div>
-    <div className="bot-grid">{visible.map(bot => {
-      const own = session.transactions.filter(tx => tx.botId === bot.id)
-      const flagged = own.filter(tx => tx.decision !== 'ALLOW').length
-      const blocked = own.filter(tx => tx.decision === 'BLOCK').length
-      const tone = bot.kind === 'Attacker' ? 'rose' : 'teal'
-      return <Card className="bot-card" key={bot.id}>
-        <div className="bot-head"><span className={'bot-avatar tone-' + tone}>{bot.kind === 'Attacker' ? <Crosshair size={20} /> : <BotIcon size={20} />}</span>
-          <div><h2>{bot.name}</h2><Badge tone={tone}>{bot.kind}</Badge></div>
-          <Toggle checked={bot.enabled} label={'Enable ' + bot.name} onChange={enabled => onChange({ ...bot, enabled })} /></div>
-        <p>{bot.description}</p>
-        <div className="bot-stats"><div><span>Transfers</span><strong>{count(own.length)}</strong></div><div><span>Flagged</span><strong>{percent(own.length ? flagged / own.length : null, 0)}</strong></div>
-          <div><span>Blocked</span><strong>{count(blocked)}</strong></div></div>
-        <div className="bot-settings"><label className="field">Difficulty<select className="select-control" value={bot.difficulty}
-          aria-label={bot.name + ' difficulty'} onChange={event => onChange({ ...bot, difficulty: event.target.value as Bot['difficulty'] })}>
-          <option>Easy</option><option>Normal</option><option>Hard</option>
-        </select></label>
-          <label className="field">Activity <span className="range-caption">{bot.activity} / 5</span>
-            <input type="range" min={1} max={5} value={bot.activity} aria-label={bot.name + ' activity'}
-              onChange={event => onChange({ ...bot, activity: Number(event.target.value) })} />
-          </label></div>
-      </Card>
-    })}</div>
+    <PageHeading eyebrow="SIMULATION SETUP" title="Bot management" description="Saved settings take effect on the next tick." />
+    <div className="section-toolbar"><h2>Bot profiles</h2><div className="segmented">{['All', 'Attacker', 'Legitimate'].map(group =>
+      <button key={group} aria-pressed={group === filter} onClick={() => setFilter(group)}>{group}</button>)}</div></div>
+    <LoadState error={settings.error} loading={!settings.data} />
+    <div className="bot-grid">{bots?.map(bot => <BotCard key={JSON.stringify(bot)} bot={bot} view={view} />)}</div>
   </>
 }
 
-export function DetectionEngine({ workspace, onSave }: { workspace: Workspace; onSave: (rules: Rule[], thresholds: Thresholds) => void }) {
-  const [rules, setRules] = useState(workspace.rules)
-  const [challenge, setChallenge] = useState(String(workspace.thresholds.challenge))
-  const [block, setBlock] = useState(String(workspace.thresholds.block))
-  const [saved, setSaved] = useState(false)
-  const [error, setError] = useState('')
-  const changed = JSON.stringify(rules) !== JSON.stringify(workspace.rules)
-    || challenge !== String(workspace.thresholds.challenge) || block !== String(workspace.thresholds.block)
-  const transactions = workspace.session.transactions
-  function updateRule(id: string, change: Partial<Rule>) {
-    setRules(current => current.map(rule => rule.id === id ? { ...rule, ...change } : rule))
-    setSaved(false)
-  }
-  function save(event: FormEvent<HTMLFormElement>) {
+function BotCard({ bot, view }: { bot: Bot; view: SessionView }) {
+  const [draft, setDraft] = useState(bot)
+  const m = view.report?.bots.find(row => row.slot === bot.slot)?.metrics
+  const tone = bot.attacker ? 'rose' : 'teal'
+  return <Card className="bot-card"><form onSubmit={event => {
     event.preventDefault()
-    const next = { challenge: Number(challenge), block: Number(block) }
-    if (next.challenge >= next.block) {
-      setError('The block threshold must be greater than the challenge threshold.')
-      return
-    }
-    onSave(rules, next)
-    setChallenge(String(next.challenge))
-    setBlock(String(next.block))
-    setSaved(true)
-    setError('')
+    const { enabled, frequency, intensity, difficulty } = draft
+    void view.run(() => view.api.post('/simulations/' + view.session.id + '/settings/bots/' + bot.slot,
+      { enabled, frequency, intensity, difficulty }), 'Bot settings saved.')
+  }}>
+    <div className="bot-head"><span className={'bot-avatar tone-' + tone}>{bot.attacker ? <Crosshair /> : <BotIcon />}</span>
+      <div><h2>{title(bot.profile)}</h2><Badge tone={tone}>{bot.attacker ? 'Attacker' : 'Legitimate'} · Slot {bot.slot}</Badge></div></div>
+    {m && <div className="bot-stats"><div><span>Transfers</span><strong>{count(m.attempts)}</strong></div>
+      <div><span>Challenged</span><strong>{count(m.decisions.CHALLENGE ?? 0)}</strong></div><div><span>Blocked</span><strong>{count(m.decisions.BLOCK ?? 0)}</strong></div></div>}
+    <fieldset className="form-stack" disabled={view.busy || finished(view.session)}>
+      <label><input type="checkbox" checked={draft.enabled} onChange={e => setDraft({ ...draft, enabled: e.target.checked })} /> Enabled</label>
+      <label className="field">Difficulty<select className="select-control" value={draft.difficulty} onChange={e => setDraft({ ...draft, difficulty: e.target.value as Difficulty })}>
+        {['EASY', 'NORMAL', 'HARD'].map(d => <option value={d} key={d}>{title(d)}</option>)}</select></label>
+      <label className="field">Chance per tick (%)<input type="number" min="1" max="100" required className="number-control" value={draft.frequency || ''}
+        onChange={e => setDraft({ ...draft, frequency: Number(e.target.value) })} /></label>
+      <label className="field">Intensity<input type="number" min="1" max="5" required className="number-control" value={draft.intensity || ''}
+        onChange={e => setDraft({ ...draft, intensity: Number(e.target.value) })} /></label>
+      <Button type="submit" disabled={JSON.stringify(draft) === JSON.stringify(bot)}>Save {title(bot.profile)}</Button>
+    </fieldset>
+  </form></Card>
+}
+
+export function DetectionEngine({ view }: { view: SessionView }) {
+  const settings = useData<Settings>(view.api, '/simulations/' + view.session.id + '/settings', view.revision)
+  return <><PageHeading eyebrow="RISK CONFIGURATION" title="Detection engine" description="Tune the scoring policy for future transfers in this simulation." />
+    <LoadState error={settings.error} loading={!settings.data} />
+    {settings.data && <PolicyForm key={JSON.stringify(settings.data.policy)} view={view} settings={settings.data} />}</>
+}
+
+function PolicyForm({ view, settings }: { view: SessionView; settings: Settings }) {
+  const [draft, setDraft] = useState<Policy>(settings.policy)
+  const invalid = draft.challengeThreshold >= draft.blockThreshold
+  const changed = draft.challengeThreshold !== settings.policy.challengeThreshold || draft.blockThreshold !== settings.policy.blockThreshold ||
+    Object.keys(draft.weights).some(id => draft.weights[id] !== settings.policy.weights[id])
+  function weight(id: string, points: number) {
+    setDraft(current => ({ ...current, weights: { ...current.weights, [id]: points } }))
   }
-  return <form onSubmit={save}>
-    <PageHeading eyebrow="RISK CONFIGURATION" title="Detection engine" description="Tune rules and score thresholds for future simulated transfers." actions={<>
-      <Button variant="outline" onClick={() => { setRules(defaultRules); setChallenge(String(defaultThresholds.challenge)); setBlock(String(defaultThresholds.block)); setSaved(false); setError('') }}>
-        <RotateCcw size={16} /> Restore defaults
-      </Button>
-      <Button type="submit" disabled={!changed}>{saved && !changed ? <Check size={16} /> : <Save size={16} />}{saved && !changed ? 'Settings saved' : 'Save changes'}</Button>
-    </>} />
-    <Card className="threshold-panel">
-      <PanelHeader title="Risk thresholds" description="A transfer is challenged or blocked when its score reaches the threshold." action={<Gauge size={20} className="muted" />} />
-      <div className="threshold-fields">
-        <label className="field"><span><CircleAlert size={16} className="text-amber" /> Challenge threshold</span>
-          <input className="number-control" type="number" min={1} max={99} step={1} required value={challenge} onChange={event => { setChallenge(event.target.value); setSaved(false); setError('') }} /></label>
-        <label className="field"><span><ShieldCheck size={16} className="text-rose" /> Block threshold</span>
-          <input className="number-control" type="number" min={2} max={100} step={1} required value={block} onChange={event => { setBlock(event.target.value); setSaved(false); setError('') }} /></label>
-      </div>
-      {error && <p className="form-error" role="alert">{error}</p>}
+  return <form onSubmit={event => {
+    event.preventDefault()
+    if (!invalid) void view.run(() => view.api.post('/simulations/' + view.session.id + '/settings/risk', {
+      challengeThreshold: draft.challengeThreshold, blockThreshold: draft.blockThreshold, weights: draft.weights,
+    }), 'Detection policy saved.')
+  }}><fieldset disabled={view.busy || finished(view.session)}>
+    <Card className="threshold-panel"><PanelHeader title="Risk thresholds" action={<div className="heading-actions">
+      <Button variant="outline" onClick={() => setDraft(settings.defaults)}><RotateCcw size={15} /> Restore defaults</Button>
+      <Button type="submit" disabled={!changed || invalid}><Save size={15} /> Save changes</Button></div>} />
+      <div className="threshold-fields">{(['challengeThreshold', 'blockThreshold'] as const).map((field, i) =>
+        <label key={field} className="field">{i ? 'Block' : 'Challenge'} threshold<input className="number-control" type="number" min={i ? 2 : 1} max={i ? 100 : 99} required
+          value={draft[field] || ''} onChange={e => setDraft({ ...draft, [field]: Number(e.target.value) })} /></label>)}</div>
+      {invalid && <p className="form-error">The block threshold must exceed the challenge threshold.</p>}
     </Card>
-    <Card className="table-panel engine-panel">
-      <PanelHeader title="Detection rules" description="Effectiveness shows the share of triggered transfers labeled as synthetic fraud in this session."
-        action={<Badge tone="teal" dot>{rules.filter(rule => rule.enabled).length} enabled</Badge>} />
-      <div className="table-wrap"><table><thead><tr><th>Rule</th><th>Status</th><th>Weight</th><th>Triggered</th><th>Effectiveness</th><th>Enabled</th></tr></thead>
-        <tbody>{rules.map(rule => {
-          const triggered = transactions.filter(tx => tx.hits.some(hit => hit.id === rule.id))
-          const fraud = triggered.filter(tx => tx.fraud).length
-          return <tr key={rule.id}>
-            <td><div className="engine-rule"><span className="metric-icon tone-blue"><Zap size={16} /></span>
-              <span><strong>{rule.name}</strong><small>{rule.description}</small></span></div></td>
-            <td><StatusBadge status={rule.enabled ? 'Enabled' : 'Disabled'} /></td>
-            <td><input className="number-control weight-control" aria-label={rule.name + ' weight'} type="number" min={0} max={100} step={1} required
-              value={Number.isNaN(rule.points) ? '' : rule.points} onChange={event => updateRule(rule.id, { points: event.target.valueAsNumber })} /></td>
-            <td className="mono">{count(triggered.length)}</td><td><span className="effectiveness"><Activity size={14} />{percent(triggered.length ? fraud / triggered.length : null)}</span></td>
-            <td><Toggle checked={rule.enabled} label={'Enable ' + rule.name} onChange={enabled => updateRule(rule.id, { enabled })} /></td>
-          </tr>
-        })}</tbody></table></div>
+    <Card className="table-panel"><PanelHeader title="Detection rules" description="Effectiveness is the share of rule hits on labeled fraud. A weight of zero disables the rule." />
+      <div className="table-wrap"><table><thead><tr><th>Rule</th><th>Weight</th><th>Triggered</th><th>Effectiveness</th><th>Enabled</th></tr></thead>
+      <tbody>{Object.keys(draft.weights).sort().map(id => {
+        const rule = view.report?.rules.find(r => r.ruleId === id)
+        return <tr key={id}><td>{title(id)}</td><td><input className="number-control weight-control" type="number" min="0" max="100" required aria-label={id + ' weight'}
+          value={Number.isFinite(draft.weights[id]) ? draft.weights[id] : ''} onChange={e => weight(id, e.target.valueAsNumber)} /></td>
+          <td>{view.report ? count(rule?.hits ?? 0) : '—'}</td><td>{percent(rule?.precision ?? null)}</td><td><input type="checkbox" aria-label={'Enable ' + id}
+            checked={draft.weights[id] > 0} onChange={e => weight(id, e.target.checked ? settings.defaults.weights[id] || 1 : 0)} /></td></tr>
+      })}</tbody></table></div>
     </Card>
-  </form>
+  </fieldset></form>
 }

@@ -1,6 +1,11 @@
 package com.fraudarena.simulation;
 
+import com.fraudarena.fraud.RiskPolicy;
+import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
+import jakarta.persistence.ElementCollection;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.MapKeyColumn;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
@@ -13,6 +18,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.UUID;
 
 import static com.fraudarena.simulation.SimulationSettings.*;
@@ -54,6 +61,31 @@ class Simulation {
     private Instant nextTickAt;
 
     private UUID resetFrom;
+    private Integer challengeThreshold;
+    private Integer blockThreshold;
+
+    @ElementCollection
+    @CollectionTable(schema = "fraud_arena", name = "simulation_rule_weights", joinColumns = @JoinColumn(name = "simulation_id"))
+    @MapKeyColumn(name = "rule_id")
+    @Column(name = "points", nullable = false)
+    private Map<String, Integer> weights = new HashMap<>();
+
+    RiskPolicy policy(RiskPolicy defaults) {
+        return challengeThreshold == null ? defaults : new RiskPolicy(challengeThreshold, blockThreshold, Map.copyOf(weights));
+    }
+
+    void setPolicy(RiskPolicy policy) {
+        challengeThreshold = policy.challengeThreshold();
+        blockThreshold = policy.blockThreshold();
+        weights.clear();
+        weights.putAll(policy.weights());
+    }
+
+    void requireEditable() {
+        if (status == COMPLETED || status == STOPPED) {
+            throw conflict("This simulation has finished.");
+        }
+    }
 
     Simulation(Create config, String ownerPrincipal, UUID resetFrom, Instant now) {
         this.id = UUID.randomUUID();
@@ -85,6 +117,12 @@ class Simulation {
                 }
                 ticksPerSecond = command.ticksPerSecond();
                 nextTickAt = now;
+            }
+            case STEP -> {
+                if (status != READY && status != PAUSED) {
+                    throw conflict("A single tick requires a ready or paused simulation.");
+                }
+                status = PAUSED;
             }
             case RESET -> throw new IllegalArgumentException("Reset requires a new simulation.");
         }

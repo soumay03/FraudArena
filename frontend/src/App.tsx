@@ -1,12 +1,14 @@
-﻿import { useEffect, useRef, useState } from 'react'
-import { Activity, Bell, Bot, Check, ChevronRight, CircleDot, ClipboardCheck, FlaskConical, History, LayoutDashboard, Menu, Radar, SlidersHorizontal, X } from 'lucide-react'
-import { AlertItem, Badge, Empty } from '@/components/dashboard'
+import { useEffect, useRef, useState } from 'react'
+import { Activity, Bell, Bot, ChevronRight, CircleDot, ClipboardCheck, FlaskConical, History, LayoutDashboard, LogOut, Menu, Radar, RefreshCw, SlidersHorizontal, X } from 'lucide-react'
+import { ArenaApi, errorMessage, useData, type Action, type Connection, type SessionView } from '@/api'
+import { AlertItem, Empty, LoadState } from '@/components/dashboard'
 import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
 import { BotManagement, DetectionEngine } from '@/pages/configuration'
-import { SimulationHistory } from '@/pages/history'
+import { CreateSession, SimulationHistory } from '@/pages/history'
 import { Investigation, LiveArena, ReviewCentre } from '@/pages/operations'
 import { Overview } from '@/pages/overview'
-import { addTransaction, loadWorkspace, saveWorkspace, type Transaction, type Workspace } from '@/simulation'
+import { title, type Account, type Identity, type Report, type Session, type SessionPage, type TransferPage } from '@/simulation'
 
 const navigation = [
   { group: 'WORKSPACE', items: [
@@ -23,181 +25,136 @@ const navigation = [
 ]
 const pages = navigation.flatMap(group => group.items)
 
+
 function readRoute() {
-  const [path, query = ''] = window.location.hash.replace(/^#\/?/, '').split('?')
+  const [page, query] = window.location.hash.replace(/^#\/?/, '').split('?')
   const params = new URLSearchParams(query)
-  return { page: pages.find(page => page.id === path)?.id ?? 'overview', transactionId: params.get('transaction') ?? undefined }
+  const tx = Number(params.get('transaction'))
+  return { page, session: params.get('session'), transaction: Number.isSafeInteger(tx) && tx > 0 ? tx : undefined }
+}
+function href(page: string, session?: string | null, transaction?: number) {
+  const query = new URLSearchParams()
+  if (session) query.set('session', session)
+  if (transaction) query.set('transaction', String(transaction))
+  return '#/' + page + (query.size ? '?' + query : '')
 }
 
 export function App() {
-  const [workspace, setWorkspace] = useState(loadWorkspace)
-  const [route, setRoute] = useState(readRoute)
-  const [menuOpen, setMenuOpen] = useState(false)
-  const [alertsOpen, setAlertsOpen] = useState(false)
-  const [notice, setNotice] = useState('')
-  const notifications = useRef<HTMLDivElement>(null)
-  const main = useRef<HTMLElement>(null)
-  const firstRoute = useRef(true)
+  const [connection, setConnection] = useState<Connection>()
+  if (!connection) return <SignIn connect={setConnection} expire={api => setConnection(c => c?.api === api ? undefined : c)} />
+  return <Workspace connection={connection} signOut={() => setConnection(undefined)} />
+}
 
+function SignIn({ connect, expire }: { connect: (c: Connection) => void; expire: (api: ArenaApi) => void }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  return <main className="auth-shell"><Card className="auth-card"><div className="brand"><img src="/arena-icon.svg" width="42" height="42" alt="" /><strong>Fraud Arena</strong></div>
+    <h1>Sign in to the arena</h1><p className="muted">Use the operator, reviewer, or admin account configured on your server.</p>
+    <form className="form-stack" onSubmit={async e => {
+      e.preventDefault()
+      if (busy) return
+      const form = new FormData(e.currentTarget)
+      const api: ArenaApi = new ArenaApi(String(form.get('username')).trim(), String(form.get('password')), () => expire(api))
+      setBusy(true); setError('')
+      try { connect({ api, identity: await api.get<Identity>('/me') }) }
+      catch (cause) { setError(errorMessage(cause)) }
+      finally { setBusy(false) }
+    }}><label className="field">Username<input name="username" className="number-control" autoComplete="username" required autoFocus /></label>
+      <label className="field">Password<input name="password" type="password" className="number-control" autoComplete="current-password" required /></label>
+      {error && <p className="form-error" role="alert">{error}</p>}<Button type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</Button>
+    </form></Card></main>
+}
+
+function Workspace({ connection: { api, identity }, signOut }: { connection: Connection; signOut: () => void }) {
+  const operator = identity.roles.some(role => role === 'ADMIN' || role === 'OPERATOR')
+  const reviewer = identity.roles.some(role => role === 'ADMIN' || role === 'REVIEWER')
+  const [route, setRoute] = useState(readRoute)
+  const [revision, refresh] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const running = useRef(false)
+  const [notice, setNotice] = useState<{ text: string; error?: boolean }>()
+  const [menu, setMenu] = useState(false)
+  const [alertsOpen, setAlertsOpen] = useState(false)
+  const nav = pages.filter(item => operator || ['review', 'investigation', 'history'].includes(item.id))
+  const active = nav.find(p => p.id === route.page) ?? nav.find(p => p.id === (operator ? 'overview' : 'review'))!
+  const latest = useData<SessionPage>(api, !route.session && (operator || reviewer) ? '/simulations?size=1' : null, revision, 10000)
+  const id = route.session ?? latest.data?.simulations[0]?.id
+  const base = id ? '/simulations/' + encodeURIComponent(id) : null
+  const session = useData<Session>(api, base, revision, 5000)
+  const accounts = useData<Account[]>(api, base && base + '/accounts', revision, active.id === 'investigation' ? 5000 : 0)
+  const report = useData<Report>(api, operator && base ? base + '/report' : null, revision, 5000)
+  const alerts = useData<TransferPage>(api, base && base + '/transfers?flagged=true&size=4', revision, 5000)
+  const pending = useData<TransferPage>(api, !operator && base ? base + '/transfers?status=PENDING&size=1' : null, revision, 5000)
+  const pendingCount = report.data?.overall.pendingChallenges ?? pending.data?.totalElements
+  const recent = alerts.data?.transactions ?? []
+  const run: Action = async (operation, success) => {
+    if (running.current) return false
+    running.current = true; setBusy(true); setNotice(undefined)
+    try { await operation(); if (success) setNotice({ text: success }); return true }
+    catch (cause) { setNotice({ text: errorMessage(cause), error: true }); return false }
+    finally { running.current = false; setBusy(false); refresh(i => i + 1) }
+  }
   useEffect(() => {
-    const sync = () => {
-      setRoute(readRoute())
-      setMenuOpen(false)
-      setAlertsOpen(false)
-    }
-    window.addEventListener('hashchange', sync)
-    return () => window.removeEventListener('hashchange', sync)
+    function sync() { setRoute(readRoute()); setMenu(false); setAlertsOpen(false) }
+    function escape(e: KeyboardEvent) { if (e.key === 'Escape') { setMenu(false); setAlertsOpen(false) } }
+    window.addEventListener('hashchange', sync); window.addEventListener('keydown', escape)
+    return () => { window.removeEventListener('hashchange', sync); window.removeEventListener('keydown', escape) }
   }, [])
   useEffect(() => {
-    if (firstRoute.current) {
-      firstRoute.current = false
-      return
+    if (id && !route.session) {
+      window.history.replaceState(null, '', href(active.id, id, route.transaction))
+      setRoute(readRoute())
     }
-    window.scrollTo(0, 0)
-    main.current?.querySelector('h1')?.focus({ preventScroll: true })
-  }, [route.page, route.transactionId])
+  }, [id, active.id, route.session, route.transaction])
+  useEffect(() => { window.scrollTo(0, 0) }, [active.id, route.transaction, id])
   useEffect(() => {
-    if (!menuOpen && !alertsOpen) return
-    function closeOnEscape(event: KeyboardEvent) {
-      if (event.key === 'Escape') {
-        setMenuOpen(false)
-        setAlertsOpen(false)
-      }
-    }
-    function closeOnOutside(event: PointerEvent) {
-      if (!notifications.current?.contains(event.target as Node)) setAlertsOpen(false)
-    }
-    window.addEventListener('keydown', closeOnEscape)
-    window.addEventListener('pointerdown', closeOnOutside)
-    return () => {
-      window.removeEventListener('keydown', closeOnEscape)
-      window.removeEventListener('pointerdown', closeOnOutside)
-    }
-  }, [menuOpen, alertsOpen])
-  useEffect(() => saveWorkspace(workspace), [workspace])
-  useEffect(() => {
-    if (workspace.status !== 'Running') return
-    const stream = new EventTarget()
-    const onTransfer = () => {
-      const timestamp = Date.now()
-      setWorkspace(current => current.status === 'Running' ? addTransaction(current, timestamp) : current)
-    }
-    stream.addEventListener('transfer', onTransfer)
-    const timer = window.setInterval(() => stream.dispatchEvent(new Event('transfer')), workspace.cadence)
-    return () => {
-      window.clearInterval(timer)
-      stream.removeEventListener('transfer', onTransfer)
-    }
-  }, [workspace.status, workspace.cadence])
-  useEffect(() => {
-    if (!notice) return
-    const timer = window.setTimeout(() => setNotice(''), 3500)
+    if (!notice || notice.error) return
+    const timer = window.setTimeout(() => setNotice(undefined), 3500)
     return () => window.clearTimeout(timer)
   }, [notice])
-
-  const active = pages.find(page => page.id === route.page) ?? pages[0]
-  const pending = [workspace.session, ...workspace.history.filter(session => session.id !== workspace.session.id)]
-    .reduce((total, session) => total + session.transactions.filter(tx => tx.decision === 'CHALLENGE' && !tx.review).length, 0)
-  const alerts = workspace.session.transactions.filter(tx => tx.decision !== 'ALLOW').slice(-4).reverse()
-  const streaming = workspace.status === 'Running' && workspace.bots.some(bot => bot.enabled)
-
-  function navigate(page: string, transaction?: string) {
-    const hash = '#/' + page + (transaction ? '?transaction=' + encodeURIComponent(transaction) : '')
-    if (window.location.hash !== hash) window.location.hash = hash
-    setMenuOpen(false)
-    setAlertsOpen(false)
-  }
-  const onOpen = (tx: Transaction) => navigate('investigation', tx.id)
-  function changeStatus(status: Workspace['status']) {
-    const timestamp = Date.now()
-    setWorkspace(current => {
-      if (status === 'Ended' && current.status !== 'Ended') {
-        const session = { ...current.session, ended: timestamp }
-        return { ...current, status, session, history: [session, ...current.history] }
-      }
-      if (status === 'Running' && current.status === 'Ended') {
-        const nextNumber = Number(current.session.id.split('-')[1]) + 1
-        const session = { id: 'SIM-' + nextNumber, name: 'Simulation ' + nextNumber, started: timestamp, transactions: [] }
-        return { ...current, status, session }
-      }
-      return { ...current, status }
-    })
-    setNotice(status === 'Ended' ? 'Session saved to simulation history.' : status === 'Paused' ? 'Simulation paused.' : 'Simulation running.')
-  }
-
-  function reviewUpdate(tx: Transaction, change: Partial<Pick<Transaction, 'review' | 'verification'>>) {
-    setWorkspace(current => {
-      const update = (session: Workspace['session']) => {
-        if (!session.transactions.some(candidate => candidate.id === tx.id)) return session
-        return { ...session, transactions: session.transactions.map(candidate => candidate.id === tx.id && !candidate.review ? { ...candidate, ...change } : candidate) }
-      }
-      return { ...current, session: update(current.session), history: current.history.map(update) }
-    })
-    if (change.review) setNotice('Transaction ' + change.review.outcome.toLowerCase() + '.')
-  }
-
-  return <div className="app-shell">
-    <a className="skip-link" href="#main-content" onClick={event => { event.preventDefault(); main.current?.focus() }}>Skip to content</a>
-    {menuOpen && <button className="nav-scrim" onClick={() => setMenuOpen(false)} aria-label="Close navigation" />}
-    <aside id="app-navigation" className={'sidebar' + (menuOpen ? ' sidebar-open' : '')}>
-      <a className="brand" href="#/overview" onClick={() => setMenuOpen(false)}>
-        <img src="/arena-icon.svg" alt="" width="40" height="40" /><span><strong>Fraud Arena</strong><small>Analyst workspace</small></span>
-      </a>
-      <nav aria-label="Main navigation">
-        {navigation.map(group => <div className="nav-group" key={group.group}><p>{group.group}</p>
-          {group.items.map(({ id, name, icon: Icon }) => <a key={id} href={'#/' + id} aria-current={id === route.page ? 'page' : undefined}
-            onClick={() => setMenuOpen(false)} className="nav-item">
-            <Icon size={17} /><span>{name}</span>{id === 'review' && pending > 0 && <span className="nav-count">{pending}</span>}
-          </a>)}
-        </div>)}
-      </nav>
-      <div className="sidebar-footer"><div className="workspace-context">
-        <div className="context-icon"><FlaskConical size={16} /></div>
-        <span><strong>Simulation mode</strong><small>Local demo data</small></span>
-      </div></div>
-    </aside>
-    <div className="workspace">
-      <header className="topbar">
-        <div className="topbar-left"><Button variant="ghost" size="icon" className="mobile-menu" aria-label="Open navigation" aria-controls="app-navigation" aria-expanded={menuOpen}
-          onClick={() => setMenuOpen(!menuOpen)}><Menu size={21} /></Button>
-          <div className="breadcrumb"><span>Workspace</span><ChevronRight size={13} /><strong>{active.name}</strong></div>
-        </div>
-        <div className="topbar-right">
-          <button className={'stream-badge ' + (streaming ? 'is-live' : '')} aria-label="Open live arena status" onClick={() => navigate('live-arena')}><CircleDot size={14} />
-            <span>{streaming ? 'Live simulation' : workspace.status === 'Ended' ? 'Session ended' : workspace.status === 'Paused' ? 'Simulation paused' : 'No active bots'}</span>
-          </button>
-          <div ref={notifications} className="notifications">
-            <Button variant="ghost" size="icon" className="notifications-button" aria-label="Fraud notifications" aria-expanded={alertsOpen}
-              onClick={() => setAlertsOpen(!alertsOpen)}><Bell size={19} />{alerts.length > 0 && <i />}</Button>
-            {alertsOpen && <div className="notification-popover">
-              <div className="popover-heading"><strong>Fraud notifications</strong><Badge tone="amber">{alerts.length} recent</Badge></div>
-              {alerts.length ? alerts.map(tx => <AlertItem tx={tx} key={tx.id} onOpen={() => onOpen(tx)} />) : <Empty title="No fraud alerts" />}
-              <Button variant="ghost" onClick={() => navigate('live-arena')}>Open live arena <ChevronRight size={15} /></Button>
-            </div>}
-          </div>
-          <div className="profile"><span className="profile-avatar">AM</span><span className="profile-label"><strong>Alex Morgan</strong><small>Fraud analyst · Admin</small></span></div>
-        </div>
-      </header>
-      <main className="page-content" id="main-content" ref={main} tabIndex={-1}>
-        {route.page === 'overview' && <Overview workspace={workspace} onOpen={onOpen} onLive={() => navigate('live-arena')} />}
-        {route.page === 'live-arena' && <LiveArena workspace={workspace} onOpen={onOpen} onStatus={changeStatus}
-          onCadence={cadence => setWorkspace(current => ({ ...current, cadence }))}
-          onGenerate={() => { const now = Date.now(); setWorkspace(current => addTransaction(current, now)) }}
-          onManageBots={() => navigate('bots')} />}
-        {route.page === 'investigation' && <Investigation workspace={workspace} transactionId={route.transactionId} onOpen={onOpen} onReview={tx => navigate('review', tx.id)} />}
-        {route.page === 'review' && <ReviewCentre workspace={workspace} transactionId={route.transactionId} onUpdate={reviewUpdate} onInvestigate={onOpen} />}
-        {route.page === 'bots' && <BotManagement workspace={workspace} onChange={bot => setWorkspace(current => ({ ...current, bots: current.bots.map(item => item.id === bot.id ? bot : item) }))} />}
-        {route.page === 'detection-engine' && <DetectionEngine workspace={workspace} onSave={(rules, thresholds) => {
-          setWorkspace(current => ({ ...current, rules, thresholds }))
-          setNotice('Detection settings saved.')
-        }} />}
-        {route.page === 'history' && <SimulationHistory history={workspace.history} onInvestigate={id => {
-          const sample = workspace.history.find(session => session.id === id)?.transactions.at(-1)
-          if (sample) onOpen(sample)
-          else navigate('investigation')
-        }} />}
-      </main>
-    </div>
-    {notice && <div className="toast" role="status"><Check size={17} /><span>{notice}</span><button aria-label="Dismiss notification" onClick={() => setNotice('')}><X size={15} /></button></div>}
+  const navigate = (page: string, transaction?: number, chosen = id) => { window.location.hash = href(page, chosen, transaction); setAlertsOpen(false); setMenu(false) }
+  const open = (tx: { id: number }) => navigate('investigation', tx.id)
+  const select = (s: Session) => navigate(operator ? 'live-arena' : 'review', undefined, s.id)
+  const view: SessionView | undefined = session.data && accounts.data ? {
+    api, session: session.data, accounts: accounts.data, report: report.data, revision, run, busy, operator, reviewer,
+  } : undefined
+  if (!operator && !reviewer) return <main className="auth-shell"><Card className="auth-card"><h1>Direct account access</h1>
+    <p>{identity.username} can use the direct account and transfer APIs. The simulation dashboard requires an operator, reviewer, or admin account.</p>
+    <Button onClick={signOut}>Switch account</Button></Card></main>
+  return <div className="app-shell"><a className="skip-link" href="#main-content" onClick={e => { e.preventDefault(); document.getElementById('main-content')?.focus() }}>Skip to content</a>
+    {menu && <button className="nav-scrim" aria-label="Close navigation" onClick={() => setMenu(false)} />}
+    <aside id="app-navigation" className={'sidebar' + (menu ? ' sidebar-open' : '')}><a className="brand" href={href(operator ? 'overview' : 'review', id)}>
+      <img src="/arena-icon.svg" alt="" width="40" height="40" /><span><strong>Fraud Arena</strong><small>Analyst workspace</small></span></a>
+      <nav aria-label="Main navigation">{navigation.map(group => <div className="nav-group" key={group.group}><p>{group.group}</p>
+        {group.items.filter(item => nav.includes(item)).map(({ id: page, name, icon: Icon }) => <a key={page} className="nav-item" aria-current={active.id === page ? 'page' : undefined} href={href(page, id)}>
+          <Icon size={17} /><span>{name}</span>{page === 'review' && !!pendingCount && <span className="nav-count">{pendingCount}</span>}</a>)}</div>)}</nav>
+      <div className="sidebar-footer"><div className="workspace-context"><FlaskConical size={17} /><span><strong>{session.data?.name ?? 'Simulation workspace'}</strong>
+        <small>{session.data ? 'Tick ' + session.data.currentTick + ' of ' + session.data.maxTicks : identity.username}</small></span></div></div></aside>
+    <div className="workspace"><header className="topbar"><div className="topbar-left"><Button variant="ghost" size="icon" className="mobile-menu" aria-label="Open navigation"
+      aria-controls="app-navigation" aria-expanded={menu} onClick={() => setMenu(!menu)}><Menu size={20} /></Button>
+      <div className="breadcrumb"><span>Workspace</span><ChevronRight size={13} /><strong>{active.name}</strong></div></div>
+      <div className="topbar-right">{session.data && <button className={'stream-badge ' + (session.data.status === 'RUNNING' ? 'is-live' : '')}
+        onClick={() => navigate(operator ? 'live-arena' : 'review')}><CircleDot size={14} /><span>{title(session.data.status)}</span></button>}
+        <Button size="icon" variant="ghost" aria-label="Refresh data" onClick={() => refresh(i => i + 1)}><RefreshCw size={16} /></Button>
+        <div className="notifications"><Button variant="ghost" size="icon" aria-label="Fraud notifications" aria-expanded={alertsOpen} onClick={() => setAlertsOpen(!alertsOpen)}><Bell size={18} /></Button>
+          {alertsOpen && <div className="notification-popover"><strong>Recent fraud alerts</strong><LoadState error={alerts.error} loading={!!id && !alerts.data} />
+            {recent.map(tx => <AlertItem key={tx.id} accounts={accounts.data ?? []} tx={tx} onOpen={() => open(tx)} />)}
+            {alerts.data && !recent.length && <Empty title="No fraud alerts" />}</div>}</div>
+        <span className="profile-label"><strong>{identity.username}</strong><small>{identity.roles.map(title).join(', ')}</small></span>
+        <Button size="icon" variant="ghost" aria-label="Sign out" onClick={signOut}><LogOut size={17} /></Button>
+      </div></header>
+      <main tabIndex={-1} id="main-content" className="page-content" key={id ?? 'empty'}>
+        <LoadState error={latest.error || session.error || accounts.error || report.error || alerts.error || pending.error} />
+        {active.id === 'history' ? <SimulationHistory api={api} run={run} busy={busy} operator={operator} revision={revision} onSelect={select}
+          onInvestigate={s => navigate('investigation', undefined, s.id)} /> : view ? <>
+          {active.id === 'overview' && <Overview view={view} onOpen={open} onLive={() => navigate('live-arena')} />}
+          {active.id === 'live-arena' && <LiveArena view={view} alerts={recent} onOpen={open} onSelect={select} onBots={() => navigate('bots')} />}
+          {active.id === 'investigation' && <Investigation view={view} transactionId={route.transaction} onOpen={open} onReview={tx => navigate('review', tx.id)} />}
+          {active.id === 'review' && <ReviewCentre view={view} transactionId={route.transaction} onSelect={tx => navigate('review', tx.id)} onInvestigate={open} />}
+          {active.id === 'bots' && <BotManagement view={view} />}{active.id === 'detection-engine' && <DetectionEngine view={view} />}
+        </> : !id && latest.data ? operator ? <CreateSession api={api} run={run} busy={busy} onSelect={select} /> :
+          <Empty title="No simulations to review" detail="An operator can create the first session." /> : <LoadState loading={!latest.error && !session.error && !accounts.error} />}
+      </main></div>
+      {notice && <div className="toast" role={notice.error ? 'alert' : 'status'}><span>{notice.text}</span><button aria-label="Dismiss notice" onClick={() => setNotice(undefined)}><X size={15} /></button></div>}
   </div>
 }

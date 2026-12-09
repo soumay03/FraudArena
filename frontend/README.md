@@ -1,14 +1,20 @@
-# Fraud Arena frontend
+# Fraud Arena dashboard
 
-Run the dashboard from this directory.
+The React/TypeScript dashboard uses the authenticated Spring Boot API. The backend owns simulation state, settings, balances, decisions, review history and performance reports. An empty database opens with a session creation form for operators and admins.
+
+## Development
+
+Start the backend from the repository root with its PostgreSQL or Supabase configuration. Run these commands from the frontend directory.
 
 ```powershell
 npm.cmd ci
 npm.cmd run dev
 ```
 
-Open http://127.0.0.1:5173. Run `npm.cmd run build` to create a production build in `dist/`.
+Open the development dashboard and sign in with a configured application principal. Vite forwards `/api` to the backend. Override its default address with the `FRAUD_ARENA_API_PROXY` environment variable if needed. [Dashboard](http://127.0.0.1:5173/)
 
-The demo opens as Alex Morgan, a fraud analyst and simulation administrator. In **Live fraud arena**, pause or resume the feed, change its interval, generate a transfer, or end the session to archive it. **Review centre** records simulated verification and review decisions. **Bot management** and **Detection engine** change how future transfers are generated and scored. **Simulation history** contains completed sessions, performance charts, and downloadable CSV reports.
+## Production build and browser tests
 
-The browser generates the transfer stream and saves the workspace in local storage. The demo role, transactions, verification, and reports use synthetic data. No credentials or server setup are required.
+`npm.cmd run build` type-checks the client and produces `dist/`. Building the Maven package afterward includes those assets in the Spring Boot JAR.
+
+`npm.cmd run test:e2e` runs Playwright against a real backend and creates a test simulation. Point `ARENA_E2E_URL` and `ARENA_E2E_ADMIN_PASSWORD` at a disposable instance. [Full setup, evaluation definitions, API examples, and test instructions](../README.md)

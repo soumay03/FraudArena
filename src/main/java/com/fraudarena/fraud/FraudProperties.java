@@ -39,6 +39,18 @@ public record FraudProperties(
         this(challengeThreshold, blockThreshold, amount, velocity, device, Map.of());
     }
 
+    public RiskPolicy defaultPolicy() {
+        var points = new TreeMap<String, Integer>();
+        points.put("AMOUNT", amount.points());
+        points.put("VELOCITY", velocity.points());
+        points.put("DEVICE", device.points());
+        for (var rule : BehaviorRule.values()) {
+            points.put(rule.name(), rule.points());
+        }
+        points.replaceAll((id, value) -> weights.getOrDefault(id, value));
+        return new RiskPolicy(challengeThreshold, blockThreshold, Map.copyOf(points));
+    }
+
     @AssertTrue(message = "block threshold must be greater than challenge threshold")
     public boolean isThresholdOrderValid() {
         return blockThreshold > challengeThreshold;

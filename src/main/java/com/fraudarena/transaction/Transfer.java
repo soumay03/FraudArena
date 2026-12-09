@@ -2,6 +2,7 @@ package com.fraudarena.transaction;
 
 import com.fraudarena.common.Money;
 import com.fraudarena.fraud.FraudDecision;
+import com.fraudarena.fraud.RiskPolicy;
 import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
 import jakarta.persistence.ElementCollection;
@@ -75,6 +76,9 @@ class Transfer {
     private FraudDecision.Outcome fraudOutcome;
 
     private Long fraudScore;
+    private Long decisionLatencyNanos;
+    private Integer challengeThreshold;
+    private Integer blockThreshold;
 
     @ElementCollection
     @CollectionTable(schema = "fraud_arena", name = "transfer_rule_hits",
@@ -85,7 +89,7 @@ class Transfer {
 
     Transfer(TransferRequest request, UUID idempotencyKey, UUID simulationId, Instant createdAt,
              TransferStatus status, TransferFailureReason failureReason, FraudDecision decision,
-             Instant challengeExpiresAt) {
+             Instant challengeExpiresAt, long decisionLatencyNanos, RiskPolicy policy) {
         this.senderId = request.senderId();
         this.receiverId = request.receiverId();
         this.amount = request.amount().setScale(Money.SCALE);
@@ -99,6 +103,9 @@ class Transfer {
         this.failureReason = failureReason;
         this.fraudOutcome = decision.outcome();
         this.fraudScore = decision.score();
+        this.decisionLatencyNanos = decisionLatencyNanos;
+        this.challengeThreshold = policy.challengeThreshold();
+        this.blockThreshold = policy.blockThreshold();
         decision.triggeredRules().stream().map(TransferRuleHit::new).forEach(triggeredRules::add);
     }
 
