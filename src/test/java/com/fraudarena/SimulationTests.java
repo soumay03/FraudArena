@@ -64,7 +64,11 @@ class SimulationTests extends HttpIntegrationTest {
         String first = create(operator, 60, population);
         String second = create(admin, 60, population);
 
-        assertThat(get(client(null), SESSIONS).status()).isEqualTo(401);
+        var local = client(null);
+        assertThat(get(local, SESSIONS).status()).isEqualTo(200);
+        assertThat(get(local, first + "/report").status()).isEqualTo(200);
+        assertThat(local.get().uri(SESSIONS).header("X-Forwarded-For", "192.0.2.1")
+                .exchange((request, response) -> response.getStatusCode().value()).intValue()).isEqualTo(401);
         assertThat(get(user, first).status()).isEqualTo(403);
         assertThat(get(operator, second).status()).isEqualTo(404);
         assertThat(get(reviewer, first + "/report").status()).isEqualTo(404);
@@ -106,6 +110,7 @@ class SimulationTests extends HttpIntegrationTest {
         var receiver = post(user, "/api/accounts", Map.of("ownerName", "User fictional", "openingBalance", 0));
         long senderId = sender.body().get("id").asLong();
         long receiverId = receiver.body().get("id").asLong();
+        assertThat(get(client(null), "/api/accounts/" + senderId).status()).isEqualTo(401);
         assertThat(get(user, "/api/accounts/" + senderId + "/transactions").status()).isEqualTo(404);
         assertThat(user.post().uri("/api/transfers").header("Idempotency-Key", UUID.randomUUID().toString())
                 .body(Map.of("senderId", senderId, "receiverId", receiverId, "amount", 5))

@@ -34,7 +34,6 @@ export type Report = {
   rules: { ruleId: string; hits: number; precision: number | null }[]
   volume: { at: string; attempts: number; flagged: number }[]
 }
-export type Identity = { username: string; roles: string[] }
 
 export const money = (value: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(value)
 export const count = (value: number) => value.toLocaleString()

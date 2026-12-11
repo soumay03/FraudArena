@@ -1,25 +1,18 @@
 import { useEffect, useState } from 'react'
-import type { Account, Identity, Report, Session } from './simulation'
+import type { Account, Report, Session } from './simulation'
 
 export class ArenaApi {
-  private readonly authorization: string
-  constructor(username: string, password: string, private readonly expired: () => void) {
-    const bytes = new TextEncoder().encode(username + ':' + password)
-    this.authorization = 'Basic ' + btoa(Array.from(bytes, value => String.fromCharCode(value)).join(''))
-  }
-
   private async request(path: string, signal?: AbortSignal, body?: unknown) {
     const response = await fetch('/api' + path, {
       method: body === undefined ? 'GET' : 'POST', signal, credentials: 'omit', cache: 'no-store',
-      headers: { Authorization: this.authorization, 'X-Requested-With': 'XMLHttpRequest',
+      headers: { 'X-Requested-With': 'XMLHttpRequest',
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
     if (!response.ok) {
-      if (response.status === 401) this.expired()
       const detail = await response.json().catch(() => null)
       throw new Error(detail?.errors?.map((field: { field: string; message: string }) => field.field + ' ' + field.message).join(', ')
-        || detail?.detail || ({ 401: 'Sign-in failed. Check the username and password.', 403: 'Your role cannot perform this action.',
+        || detail?.detail || ({ 401: 'Open the dashboard using its local address.', 403: 'This action is not allowed.',
           404: 'This resource could not be found.' } as Record<number, string>)[response.status] || 'Server returned HTTP ' + response.status)
     }
     return response
@@ -45,11 +38,10 @@ export class ArenaApi {
   }
 }
 
-export type Connection = { api: ArenaApi; identity: Identity }
 export type Action = (operation: () => Promise<unknown>, success?: string) => Promise<boolean>
 export type SessionView = {
   api: ArenaApi; session: Session; accounts: Account[]; report?: Report
-  revision: number; run: Action; busy: boolean; operator: boolean; reviewer: boolean
+  revision: number; run: Action; busy: boolean
 }
 export type Resource<T> = { data?: T; error?: string }
 export const errorMessage = (error: unknown) => error instanceof Error ? error.message : 'The request failed.'

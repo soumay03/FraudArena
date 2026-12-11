@@ -83,7 +83,7 @@ export function Investigation({ view, transactionId, onOpen, onReview }: { view:
   const [query, setQuery] = useState('')
   const detail = transactionId ? path(view) + '/transfers/' + transactionId : null
   const selected = useData<Transaction>(view.api, detail, view.revision, 5000)
-  const label = useData<{ syntheticFraud: boolean; profile: string }>(view.api, detail && view.operator ? detail + '/label' : null)
+  const label = useData<{ syntheticFraud: boolean; profile: string }>(view.api, detail && detail + '/label')
   const tx = selected.data
   const sender = tx && view.accounts.find(account => account.id === tx.senderId)
   const recipient = tx && view.accounts.find(account => account.id === tx.receiverId)
@@ -138,11 +138,11 @@ function ReviewForm({ tx, view, onInvestigate }: { tx: Transaction; view: Sessio
       {tx.challengeExpiresAt && <p>Review deadline · {date(tx.challengeExpiresAt)} {time(tx.challengeExpiresAt)}</p>}
       {tx.fraudDecision.triggeredRules.map(hit => <Badge key={hit.ruleId} tone="amber">{title(hit.ruleId)} +{hit.points}</Badge>)}
       {tx.status === 'PENDING' && <>
-        {view.operator && !tx.verifiedAt && <div className="review-buttons"><Button disabled={view.busy} onClick={() => submit('verify', { passed: true })}>Pass verification</Button>
+        {!tx.verifiedAt && <div className="review-buttons"><Button disabled={view.busy} onClick={() => submit('verify', { passed: true })}>Pass verification</Button>
           <Button variant="outline" disabled={view.busy} onClick={() => submit('verify', { passed: false })}>Fail verification</Button></div>}
-        {view.reviewer && <><label className="field">Review reason<input className="number-control" value={reason} maxLength={300} onChange={e => setReason(e.target.value)} /></label>
+        <label className="field">Review reason<input className="number-control" value={reason} maxLength={300} onChange={e => setReason(e.target.value)} /></label>
           <div className="review-buttons"><Button disabled={view.busy || !reason.trim() || !tx.verifiedAt} onClick={() => submit('review', { decision: 'APPROVE', reason: reason.trim() })}>Approve</Button>
-          <Button variant="danger" disabled={view.busy || !reason.trim()} onClick={() => submit('review', { decision: 'REJECT', reason: reason.trim() })}>Reject</Button></div></>}
+          <Button variant="danger" disabled={view.busy || !reason.trim()} onClick={() => submit('review', { decision: 'REJECT', reason: reason.trim() })}>Reject</Button></div>
       </>}
       <Button variant="ghost" onClick={() => onInvestigate(tx)}>Investigate transaction <ArrowRight size={15} /></Button></div></Card>
 }

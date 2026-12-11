@@ -29,8 +29,8 @@ export function CreateSession({ api, run, busy, onSelect }: { api: ArenaApi; run
     </form></Card>
 }
 
-export function SimulationHistory({ api, run, busy, operator, revision, onSelect, onInvestigate }: {
-  api: ArenaApi; run: Action; busy: boolean; operator: boolean; revision: number; onSelect: (session: Session) => void; onInvestigate: (session: Session) => void
+export function SimulationHistory({ api, run, busy, revision, onSelect, onInvestigate }: {
+  api: ArenaApi; run: Action; busy: boolean; revision: number; onSelect: (session: Session) => void; onInvestigate: (session: Session) => void
 }) {
   const [page, setPage] = useState(0)
   const [filter, setFilter] = useState('')
@@ -40,7 +40,7 @@ export function SimulationHistory({ api, run, busy, operator, revision, onSelect
   const ids = sessions.data?.simulations.map(s => s.id).join(',') ?? ''
   const [reports, setReports] = useState<{ key: string; metrics?: Record<string, Metrics>; error?: string }>({ key: '' })
   useEffect(() => {
-    if (!operator || !ids) return
+    if (!ids) return
     const controller = new AbortController()
     const load = async () => {
       try {
@@ -53,7 +53,7 @@ export function SimulationHistory({ api, run, busy, operator, revision, onSelect
     }
     void load()
     return () => controller.abort()
-  }, [api, ids, operator, sessions.data, revision])
+  }, [api, ids, sessions.data, revision])
   const rows = sessions.data?.simulations ?? []
   const current = rows.find(s => s.id === selected) ?? rows[0]
   const metrics = reports.key === ids ? reports.metrics : undefined
@@ -62,20 +62,20 @@ export function SimulationHistory({ api, run, busy, operator, revision, onSelect
     <Card className="table-panel"><PanelHeader title="Sessions" action={<select className="select-control" aria-label="Filter sessions" value={filter} onChange={e => { setFilter(e.target.value); setPage(0) }}>
       <option value="">All states</option>{['READY','RUNNING','PAUSED','STOPPED','COMPLETED'].map(s => <option key={s} value={s}>{title(s)}</option>)}</select>} />
       <LoadState error={sessions.error || (reports.key === ids ? reports.error : undefined)} loading={!sessions.data} />
-      {sessions.data && <>{rows.length ? <div className="table-wrap"><table><thead><tr><th>Session</th><th>Created</th><th>Status</th><th>Tick</th>{operator && <th>Accuracy</th>}<th>Actions</th></tr></thead>
+      {sessions.data && <>{rows.length ? <div className="table-wrap"><table><thead><tr><th>Session</th><th>Created</th><th>Status</th><th>Tick</th><th>Accuracy</th><th>Actions</th></tr></thead>
         <tbody>{rows.map(s => <tr key={s.id} data-selected={s.id === current?.id}><td><button className="transaction-link" onClick={() => setSelected(s.id)}>{s.name}</button></td>
-          <td>{date(s.createdAt)}</td><td><StatusBadge status={s.status} /></td><td>{s.currentTick} / {s.maxTicks}</td>{operator && <td>{percent(metrics?.[s.id]?.detectionAccuracy ?? null)}</td>}
+          <td>{date(s.createdAt)}</td><td><StatusBadge status={s.status} /></td><td>{s.currentTick} / {s.maxTicks}</td><td>{percent(metrics?.[s.id]?.detectionAccuracy ?? null)}</td>
           <td><div className="table-actions"><Button variant="outline" size="sm" onClick={() => onSelect(s)}>Open <ArrowRight size={14} /></Button>
-            <Button variant="ghost" size="sm" onClick={() => onInvestigate(s)}>Investigate</Button>{operator && <Button variant="ghost" size="icon" aria-label={'Download ' + s.name}
-              disabled={busy} onClick={() => void run(() => api.export(s.id))}><ArrowDownToLine size={15} /></Button>}</div></td></tr>)}</tbody></table></div> : <Empty title="No matching sessions" />}
+            <Button variant="ghost" size="sm" onClick={() => onInvestigate(s)}>Investigate</Button><Button variant="ghost" size="icon" aria-label={'Download ' + s.name}
+              disabled={busy} onClick={() => void run(() => api.export(s.id))}><ArrowDownToLine size={15} /></Button></div></td></tr>)}</tbody></table></div> : <Empty title="No matching sessions" />}
         <Pagination result={sessions.data} onPage={setPage} /></>}
     </Card>
-    {operator && current && metrics && <><Card><PanelHeader title="Performance by session" description="Accuracy and recall for sessions on this page" />
+    {current && metrics && <><Card><PanelHeader title="Performance by session" description="Accuracy and recall for sessions on this page" />
       <div className="history-chart" role="img" aria-label="Session accuracy and recall"><ResponsiveContainer width="100%" height="100%" minWidth={0}>
         <LineChart data={trend}><CartesianGrid vertical={false} stroke="#26323e" /><XAxis dataKey="name" tick={{ fill: '#8e9eb1', fontSize: 11 }} />
           <YAxis domain={[0,1]} tickFormatter={n => percent(n)} width={64} /><Tooltip formatter={n => typeof n === 'number' ? percent(n) : '—'} />
           <Line dataKey="accuracy" name="Accuracy" stroke="#40dfbd" isAnimationActive={false} /><Line dataKey="recall" name="Recall" stroke="#8ea8ff" isAnimationActive={false} /></LineChart>
       </ResponsiveContainer></div></Card><h2>{current.name}</h2><Evaluation metrics={metrics[current.id]} /></>}
-    {operator && <CreateSession api={api} run={run} busy={busy} onSelect={onSelect} />}
+    <CreateSession api={api} run={run} busy={busy} onSelect={onSelect} />
   </>
 }

@@ -8,7 +8,7 @@ You need Java 21, Node.js with npm, and a PostgreSQL database. Run the commands 
 
 1. Copy `.env.example` to `.env` if you need a new configuration.
 2. For Supabase, open **Connect → Session pooler**, copy its host, port and full username, and use the database password. A typical JDBC URL is `jdbc:postgresql://<pooler-host>:5432/postgres?sslmode=require`. Supply `FRAUD_ARENA_DB_URL`, `FRAUD_ARENA_DB_USERNAME` and `FRAUD_ARENA_DB_PASSWORD`. For local PostgreSQL, create a database such as `fraud_arena_dev` and use `jdbc:postgresql://127.0.0.1:5432/fraud_arena_dev` with its credentials. The migration user needs permission to create and alter the `fraud_arena` schema. [Supabase connection guide](https://supabase.com/docs/guides/database/connecting-to-postgres)
-3. Set a different password for each application role you use. For a single-person demo, set `FRAUD_ARENA_ADMIN_PASSWORD` and sign in as `admin`. A blank password disables that principal. The backend reads the root `.env` as Java properties. Use unquoted values, escape literal backslashes, and avoid accidental trailing whitespace. [Configuration example](.env.example)
+3. The backend reads the root `.env` as Java properties. Use unquoted values, escape literal backslashes, and avoid accidental trailing whitespace. [Configuration example](.env.example)
 4. Build the dashboard, package it with Spring Boot, and run the JAR.
 
 ```powershell
@@ -18,7 +18,7 @@ npm.cmd --prefix frontend run build
 java -jar target/fraud-arena-0.0.1-SNAPSHOT.jar
 ```
 
-Open the dashboard and sign in. New databases start with an empty simulation history. **Create a simulation** saves a READY session. **Live fraud arena → Advance one tick** runs one deterministic simulation step. **Start simulation** or **Resume simulation** enables automatic ticks. The backend also provides Swagger and health endpoints. [Dashboard](http://127.0.0.1:8080/) · [Swagger UI](http://127.0.0.1:8080/swagger-ui.html) · [Database and application health](http://127.0.0.1:8080/actuator/health)
+Open the local dashboard to go straight to **Overview**. New databases start with an empty simulation history. **Create a simulation** saves a READY session. **Live fraud arena → Advance one tick** runs one deterministic simulation step. **Start simulation** or **Resume simulation** enables automatic ticks. The backend also provides Swagger and health endpoints. [Dashboard](http://127.0.0.1:8080/) · [Swagger UI](http://127.0.0.1:8080/swagger-ui.html) · [Database and application health](http://127.0.0.1:8080/actuator/health)
 
 For frontend development, keep Spring Boot running and use the command below in another terminal. Vite proxies `/api` to `127.0.0.1:8080`. Set `FRAUD_ARENA_API_PROXY` in the Vite terminal if the backend uses another port. The packaged app serves both the API and the dashboard from one origin. [Development dashboard](http://127.0.0.1:5173/)
 
@@ -42,14 +42,18 @@ Flyway migrates new databases automatically. For an existing, manually installed
 | Detection engine | Edits weights for 14 rules and the two score thresholds. Restoring defaults loads the server's configured defaults into the editor. Saving applies them to future assessments. |
 | Simulation history | Lists and filters saved sessions, opens past investigations, compares accuracy and recall, and exports the session's transfer ledger as CSV. |
 
+The local dashboard can manage all saved simulations and records new review actions as `local-workspace`. Keep the server bound to loopback for this single-user workflow. Database credentials stay in Spring Boot.
+
+### Optional API credentials
+
+Direct account and transfer APIs, and authenticated integrations using simulation endpoints, still accept configured HTTP Basic principals. A blank password disables that principal. Use HTTPS for an independently hosted API client and configure allowed browser origins with `FRAUD_ARENA_ALLOWED_ORIGINS` as needed.
+
 | Username | Server password variable | Permissions |
 | --- | --- | --- |
 | `operator` | `FRAUD_ARENA_OPERATOR_PASSWORD` | Own sessions, simulation configuration and verification, reports and exports, own direct accounts and transfers |
 | `reviewer` | `FRAUD_ARENA_REVIEWER_PASSWORD` | Review operational data across sessions and settle challenges, including the direct review queue |
 | `admin` | `FRAUD_ARENA_ADMIN_PASSWORD` | All workflows, including legacy direct accounts |
 | `user` | `FRAUD_ARENA_USER_PASSWORD` | Direct account, transfer, history and verification APIs |
-
-Spring Security verifies HTTP Basic credentials against BCrypt hashes and checks roles, ownership, and session scope. Browser credentials stay in tab memory, so reloading or signing out requires another sign-in. Database credentials stay in Spring Boot. Use HTTPS when serving beyond loopback. An independently hosted API client can be allowlisted using `FRAUD_ARENA_ALLOWED_ORIGINS`.
 
 ### Rules and populations
 
@@ -69,7 +73,7 @@ The nine synthetic fraud profiles are `SPEEDSTER`, `HIGH_VALUE`, `ACCOUNT_TAKEOV
 
 ```mermaid
 flowchart LR
-    UI[React dashboard] -->|Authenticated HTTP| API[Spring Security and controllers]
+    UI[React dashboard] -->|Local HTTP| API[Spring Security and controllers]
     API -->|Create, configure, command| Session[Simulation service]
     Session --> Worker[Tick worker and seeded bot strategies]
     Worker --> Transfer[Transfer service]
@@ -151,7 +155,7 @@ All simulation paths below use `/api/simulations/{id}` as their session prefix. 
 
 ### Repeatable demo in Swagger or Postman
 
-As `operator`, send this JSON to `POST /api/simulations`. The two profiles always act on their first tick. With the default risk policy, the high-value transfer is challenged and the regular shopper's transfer settles.
+On the local server, send this JSON to `POST /api/simulations`. The two profiles always act on their first tick. With the default risk policy, the high-value transfer is challenged and the regular shopper's transfer settles.
 
 ```json
 {
@@ -170,7 +174,7 @@ As `operator`, send this JSON to `POST /api/simulations`. The two profiles alway
 1. Use the returned session ID and post `{"action":"STEP"}` to its `/commands` endpoint. STEP works in READY or PAUSED. A completed or stopped run can be RESET into a new READY session with copied settings and fresh accounts.
 2. Open its `/report`. Expect two attempts, one pending challenge, and one true negative. Open `/transfers?status=PENDING` and save the transfer ID.
 3. Post `{"passed":true}` to the transfer's `/verify` endpoint. Its balance and pending count stay the same.
-4. As `reviewer`, post `{"decision":"REJECT","reason":"Reviewed high-value attempt"}` to its `/review` endpoint. As `operator`, read the report again. The pending count drops to zero, true positives rise to one, and prevented fraud increases by the transfer amount. The audit shows each action. The `admin` role can demonstrate the whole sequence in one browser tab.
+4. Post `{"decision":"REJECT","reason":"Reviewed high-value attempt"}` to its `/review` endpoint, then read the report again. The pending count drops to zero, true positives rise to one, and prevented fraud increases by the transfer amount. The audit shows each action.
 
 For a direct transfer, create two accounts with `{"ownerName":"Asha","openingBalance":30000.00}` and `{"ownerName":"Ravi","openingBalance":0.00}`. Submit `{"senderId":1,"receiverId":2,"amount":10000.00,"deviceId":"demo-phone","locationCode":"REGION_A"}` using their returned IDs and a fresh UUID in the **Idempotency-Key** header. With fresh accounts and default rules the initial result is HTTP 202/PENDING. Resending the same request and key returns the original assessment. Direct transfers have no simulation ground truth.
 
@@ -179,7 +183,7 @@ For a direct transfer, create two accounts with `{"ownerName":"Asha","openingBal
 ```text
 frontend/
   src/
-    App.tsx                 Sign-in, role-aware navigation and selected session
+    App.tsx                 Workspace navigation and selected session
     api.ts                  HTTP client, refresh, cancellation and errors
     simulation.ts           API types and display formatting
     pages/                  Overview, live arena, investigation, review, settings and history
@@ -207,7 +211,7 @@ The Maven suite uses JUnit Jupiter 5, Mockito, real Spring Boot HTTP servers on 
 
 - **H2.** The local build command above runs all backend tests with H2 in PostgreSQL mode.
 - **PostgreSQL.** With Docker running, execute `.\scripts\test-postgres.ps1` in PowerShell. The script creates a disposable PostgreSQL container with separate application and legacy-upgrade databases, runs the same suite, and stops the container. An existing disposable PostgreSQL server also works. Set `ARENA_TEST_DB_URL`, `ARENA_TEST_LEGACY_DB_URL`, `ARENA_TEST_DB_USERNAME` and `ARENA_TEST_DB_PASSWORD` before `mvnw verify`. Use a fresh legacy database for each run. The tests write data and exercise constraint violations.
-- **Browser.** Start the packaged app or Vite against a disposable backend. Set `ARENA_E2E_URL` to its frontend origin and `ARENA_E2E_ADMIN_PASSWORD` to that backend's admin password. From `frontend`, run `npx.cmd playwright install chromium` once and then `npm.cmd run test:e2e`. On Windows with Edge installed, setting `ARENA_BROWSER_CHANNEL=msedge` uses that browser. The suite signs in, handles a real authentication failure, creates a session, saves settings, advances a tick, verifies and approves a challenge, inspects the audit, downloads CSV, and checks persistence after reload.
+- **Browser.** Start the packaged app or Vite against a disposable loopback backend. Set `ARENA_E2E_URL` to its frontend origin. From `frontend`, run `npx.cmd playwright install chromium` once and then `npm.cmd run test:e2e`. On Windows with Edge installed, setting `ARENA_BROWSER_CHANNEL=msedge` uses that browser. The suite checks direct entry and bookmarked pages, creates a session, saves settings, advances a tick, verifies and approves a challenge, inspects the audit, downloads CSV, and checks persistence after reload.
 
 ### Verification results
 
@@ -222,7 +226,7 @@ Verified on December 9, 2026 with Java 21.0.10.
 | Playwright with Spring serving the built frontend | 3 passed |
 | Read-only browser sign-in and dashboard check on the packaged app connected to Supabase PostgreSQL 17.12 | 1 passed |
 
-The PostgreSQL tests ran against an isolated native server. Browser writes used a disposable database. The hosted verification checked Flyway through V004, application health, authenticated history, and a legacy account balance against direct database reads. Wait for application health to report UP before running the browser suite. To repeat just the sign-in and dashboard read, use `npm.cmd run test:e2e -- --grep @read-only`.
+The PostgreSQL tests ran against an isolated native server. Browser writes used a disposable database. The hosted verification checked Flyway through V004, application health, authenticated history, and a legacy account balance against direct database reads. Wait for application health to report UP before running the browser suite. To check direct dashboard entry without creating a simulation, use `npm.cmd run test:e2e -- --grep @read-only`.
 
 ## Interview notes and limitations
 

@@ -1,8 +1,5 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
-
-const password = process.env.ARENA_E2E_ADMIN_PASSWORD
-if (!password) throw new Error('Set ARENA_E2E_ADMIN_PASSWORD for the disposable test backend.')
 
 test.beforeAll(async ({ request }) => {
   await expect.poll(async () => {
@@ -11,20 +8,14 @@ test.beforeAll(async ({ request }) => {
   }, { timeout: 55000, message: 'Waiting for the test backend to accept HTTP requests' }).toBe(200)
 })
 
-async function signIn(page: Page) {
-  await page.getByLabel('Username', { exact: true }).fill('admin')
-  await page.getByLabel('Password', { exact: true }).fill(password!)
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
-}
-
-test('reads the authenticated dashboard @read-only', async ({ page, request }) => {
-  const headers = { Authorization: 'Basic ' + Buffer.from('admin:' + password).toString('base64') }
-  const history = await request.get('/api/simulations?size=1', { headers })
+test('opens the dashboard directly @read-only', async ({ page, request }) => {
+  const history = await request.get('/api/simulations?size=1')
   expect(history.ok()).toBeTruthy()
   const latest = (await history.json()).simulations[0]
   await page.goto('/')
-  await signIn(page)
-  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Overview' })).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByLabel('Username', { exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Sign out' })).toHaveCount(0)
   if (!latest) {
     await expect(page.getByRole('heading', { name: 'Create a simulation' })).toBeVisible()
     return
@@ -33,22 +24,17 @@ test('reads the authenticated dashboard @read-only', async ({ page, request }) =
   await expect(page).toHaveURL(new RegExp('session=' + latest.id))
 })
 
-test('sign-in errors show the server response without opening the workspace', async ({ page }) => {
-  await page.goto('/')
-  await page.getByLabel('Username', { exact: true }).fill('operator')
-  await page.getByLabel('Password', { exact: true }).fill('incorrect-test-password')
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
-  await expect(page.getByRole('alert')).toContainText(/sign-in failed|unauthorized/i)
-  await expect(page.getByRole('heading', { name: 'Sign in to the arena' })).toBeVisible()
+test('opens a bookmarked page directly @read-only', async ({ page }) => {
+  await page.goto('/#/history')
+  await expect(page.getByRole('heading', { name: 'Simulation history' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Create session' })).toBeVisible()
 })
 
 test('creates and configures a real run, investigates, settles, exports, and reloads history', async ({ page, request, baseURL }) => {
   const errors: string[] = []
   page.on('pageerror', e => errors.push(e.message))
-  const headers = { Authorization: 'Basic ' + Buffer.from('admin:' + password).toString('base64') }
   const name = 'Browser integration ' + Date.now()
   await page.goto('/')
-  await signIn(page)
   await page.getByRole('link', { name: 'Simulation history' }).click()
   await page.getByLabel('Session name').fill(name)
   await page.getByRole('button', { name: 'Create session' }).click()
@@ -56,7 +42,7 @@ test('creates and configures a real run, investigates, settles, exports, and rel
   const id = new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('session')
   const path = baseURL + '/api/simulations/' + id
   const get = async (suffix: string) => {
-    const response = await request.get(path + suffix, { headers })
+    const response = await request.get(path + suffix)
     expect(response.ok()).toBeTruthy()
     return response.json()
   }
@@ -105,7 +91,6 @@ test('creates and configures a real run, investigates, settles, exports, and rel
   await page.getByRole('button', { name: 'End session' }).click()
   await expect.poll(async () => (await get('')).status).toBe('STOPPED')
   await page.reload()
-  await signIn(page)
   await expect(page.getByRole('button', { name: 'Reset as new session' })).toBeVisible()
   await page.getByRole('link', { name: 'Simulation history' }).click()
   await expect(page.getByRole('button', { name, exact: true })).toBeVisible()
