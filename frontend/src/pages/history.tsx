@@ -58,7 +58,7 @@ export function SimulationHistory({ api, run, busy, revision, onSelect, onInvest
   const current = rows.find(s => s.id === selected) ?? rows[0]
   const metrics = reports.key === ids ? reports.metrics : undefined
   const trend = [...rows].reverse().map(s => ({ name: s.name, accuracy: metrics?.[s.id]?.detectionAccuracy, recall: metrics?.[s.id]?.recall }))
-  return <><PageHeading eyebrow="SIMULATION REPORTS" title="Simulation history" description="Open a saved run, compare results, or export its transfers." />
+  return <><PageHeading title="Simulation history" description="Open a saved run, compare results, or export its transfers." />
     <Card className="table-panel"><PanelHeader title="Sessions" action={<select className="select-control" aria-label="Filter sessions" value={filter} onChange={e => { setFilter(e.target.value); setPage(0) }}>
       <option value="">All states</option>{['READY','RUNNING','PAUSED','STOPPED','COMPLETED'].map(s => <option key={s} value={s}>{title(s)}</option>)}</select>} />
       <LoadState error={sessions.error || (reports.key === ids ? reports.error : undefined)} loading={!sessions.data} />
@@ -72,10 +72,14 @@ export function SimulationHistory({ api, run, busy, revision, onSelect, onInvest
     </Card>
     {current && metrics && <><Card><PanelHeader title="Performance by session" description="Accuracy and recall for sessions on this page" />
       <div className="history-chart" role="img" aria-label="Session accuracy and recall"><ResponsiveContainer width="100%" height="100%" minWidth={0}>
-        <LineChart data={trend}><CartesianGrid vertical={false} stroke="#26323e" /><XAxis dataKey="name" tick={{ fill: '#8e9eb1', fontSize: 11 }} />
-          <YAxis domain={[0,1]} tickFormatter={n => percent(n)} width={64} /><Tooltip formatter={n => typeof n === 'number' ? percent(n) : '—'} />
-          <Line dataKey="accuracy" name="Accuracy" stroke="#40dfbd" isAnimationActive={false} /><Line dataKey="recall" name="Recall" stroke="#8ea8ff" isAnimationActive={false} /></LineChart>
-      </ResponsiveContainer></div></Card><h2>{current.name}</h2><Evaluation metrics={metrics[current.id]} /></>}
+        <LineChart data={trend}><CartesianGrid vertical={false} stroke="var(--chart-grid)" strokeDasharray="4 4" />
+          <XAxis dataKey="name" tick={{ fill: 'var(--muted-foreground)', fontSize: 12 }} />
+          <YAxis domain={[0,1]} tickFormatter={n => percent(n)} width={64} tick={{ fill: 'var(--muted-foreground)', fontSize: 12 }} />
+          <Tooltip contentStyle={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10 }}
+            formatter={n => typeof n === 'number' ? percent(n) : '—'} />
+          <Line dataKey="accuracy" name="Accuracy" stroke="var(--decision-allow)" isAnimationActive={false} />
+          <Line dataKey="recall" name="Recall" stroke="var(--accent-blue)" isAnimationActive={false} /></LineChart>
+      </ResponsiveContainer></div></Card><h2 className="report-heading">{current.name}</h2><Evaluation metrics={metrics[current.id]} /></>}
     <CreateSession api={api} run={run} busy={busy} onSelect={onSelect} />
   </>
 }

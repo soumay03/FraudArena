@@ -12,7 +12,7 @@ export function BotManagement({ view }: { view: SessionView }) {
   const [filter, setFilter] = useState('All')
   const bots = settings.data?.bots.filter(bot => filter === 'All' || bot.attacker === (filter === 'Attacker'))
   return <>
-    <PageHeading eyebrow="SIMULATION SETUP" title="Bot management" description="Saved settings take effect on the next tick." />
+    <PageHeading title="Bot management" description="Saved settings take effect on the next tick." />
     <div className="section-toolbar"><h2>Bot profiles</h2><div className="segmented">{['All', 'Attacker', 'Legitimate'].map(group =>
       <button key={group} aria-pressed={group === filter} onClick={() => setFilter(group)}>{group}</button>)}</div></div>
     <LoadState error={settings.error} loading={!settings.data} />
@@ -49,7 +49,7 @@ function BotCard({ bot, view }: { bot: Bot; view: SessionView }) {
 
 export function DetectionEngine({ view }: { view: SessionView }) {
   const settings = useData<Settings>(view.api, '/simulations/' + view.session.id + '/settings', view.revision)
-  return <><PageHeading eyebrow="RISK CONFIGURATION" title="Detection engine" description="Tune the scoring policy for future transfers in this simulation." />
+  return <><PageHeading title="Detection engine" description="Tune the scoring policy for future transfers in this simulation." />
     <LoadState error={settings.error} loading={!settings.data} />
     {settings.data && <PolicyForm key={JSON.stringify(settings.data.policy)} view={view} settings={settings.data} />}</>
 }

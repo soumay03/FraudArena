@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Activity, Bell, Bot, ChevronRight, CircleDot, ClipboardCheck, FlaskConical, History, LayoutDashboard, Menu, Radar, RefreshCw, SlidersHorizontal, X } from 'lucide-react'
+import { Activity, Bell, Bot, ChevronRight, CircleCheck, CircleDot, ClipboardCheck, FlaskConical, History, LayoutDashboard, Menu, Radar, RefreshCw, SlidersHorizontal, X } from 'lucide-react'
 import { ArenaApi, errorMessage, useData, type Action, type SessionView } from '@/api'
 import { AlertItem, Empty, LoadState } from '@/components/dashboard'
 import { Button } from '@/components/ui/button'
@@ -90,17 +90,18 @@ export function App() {
   return <div className="app-shell"><a className="skip-link" href="#main-content" onClick={e => { e.preventDefault(); document.getElementById('main-content')?.focus() }}>Skip to content</a>
     {menu && <button className="nav-scrim" aria-label="Close navigation" onClick={() => setMenu(false)} />}
     <aside id="app-navigation" className={'sidebar' + (menu ? ' sidebar-open' : '')}><a className="brand" href={href('overview', id)}>
-      <img src="/arena-icon.svg" alt="" width="40" height="40" /><span><strong>Fraud Arena</strong><small>Analyst workspace</small></span></a>
+      <img src="/arena-icon.svg" alt="" width="40" height="40" /><span><strong>Fraud <span>Arena</span></strong><small>Analyst workspace</small></span></a>
       <nav aria-label="Main navigation">{navigation.map(group => <div className="nav-group" key={group.group}><p>{group.group}</p>
         {group.items.map(({ id: page, name, icon: Icon }) => <a key={page} className="nav-item" aria-current={active.id === page ? 'page' : undefined} href={href(page, id)}>
-          <Icon size={17} /><span>{name}</span>{page === 'review' && !!pendingCount && <span className="nav-count">{pendingCount}</span>}</a>)}</div>)}</nav>
-      <div className="sidebar-footer"><div className="workspace-context"><FlaskConical size={17} /><span><strong>{session.data?.name ?? 'Simulation workspace'}</strong>
+          <Icon size={19} /><span>{name}</span>{page === 'review' && !!pendingCount && <span className="nav-count">{pendingCount}</span>}</a>)}</div>)}</nav>
+      <div className="sidebar-footer"><div className="workspace-context"><FlaskConical size={21} className="context-icon" /><span><strong>{session.data?.name ?? 'Simulation workspace'}</strong>
         {session.data && <small>{'Tick ' + session.data.currentTick + ' of ' + session.data.maxTicks}</small>}</span></div></div></aside>
     <div className="workspace"><header className="topbar"><div className="topbar-left"><Button variant="ghost" size="icon" className="mobile-menu" aria-label="Open navigation"
       aria-controls="app-navigation" aria-expanded={menu} onClick={() => setMenu(!menu)}><Menu size={20} /></Button>
       <div className="breadcrumb"><span>Workspace</span><ChevronRight size={13} /><strong>{active.name}</strong></div></div>
-      <div className="topbar-right">{session.data && <button className={'stream-badge ' + (session.data.status === 'RUNNING' ? 'is-live' : '')}
-        onClick={() => navigate('live-arena')}><CircleDot size={14} /><span>{title(session.data.status)}</span></button>}
+      <div className="topbar-right">{session.data && <button className="stream-badge" data-status={session.data.status}
+        onClick={() => navigate('live-arena')}>{session.data.status === 'COMPLETED' ? <CircleCheck size={15} /> : <CircleDot size={15} />}
+        <span>{title(session.data.status)}</span></button>}
         <Button size="icon" variant="ghost" aria-label="Refresh data" onClick={() => refresh(i => i + 1)}><RefreshCw size={16} /></Button>
         <div className="notifications"><Button variant="ghost" size="icon" aria-label="Fraud notifications" aria-expanded={alertsOpen} onClick={() => setAlertsOpen(!alertsOpen)}><Bell size={18} /></Button>
           {alertsOpen && <div className="notification-popover"><strong>Recent fraud alerts</strong><LoadState error={alerts.error} loading={!!id && !alerts.data} />

@@ -26,9 +26,10 @@ export function StatusBadge({ status }: { status: string }) {
   return <Badge tone={tone} dot>{label}</Badge>
 }
 
-export function PageHeading({ eyebrow, title, description, actions }: { eyebrow: string; title: string; description: string; actions?: ReactNode }) {
+export function PageHeading({ title, description, actions }: { title: string; description: string; actions?: ReactNode }) {
+  const accentStart = title.lastIndexOf(' ') + 1
   return <div className="page-heading">
-    <div><div className="eyebrow"><span />{eyebrow}</div><h1 tabIndex={-1}>{title}</h1><p>{description}</p></div>
+    <div><h1 tabIndex={-1}>{title.slice(0, accentStart)}<span>{title.slice(accentStart)}</span></h1><p>{description}</p></div>
     {actions && <div className="heading-actions">{actions}</div>}
   </div>
 }

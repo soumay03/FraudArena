@@ -10,23 +10,24 @@ import { count, money, percent, type Metrics, type Transaction, type TransferPag
 const hour = 3600000
 const dayLabel = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit', hourCycle: 'h23' })
 const ranges = [{ label: '1H', hours: 1, points: 12 }, { label: '6H', hours: 6, points: 12 }, { label: '24H', hours: 24, points: 24 }]
-const chartColors = { allowed: '#40dfbd', blocked: '#fc718e', challenged: '#f6ba69' }
-const tooltip = { background: '#141d27', border: '1px solid #303c4b', borderRadius: 8, color: '#e8eff6', fontSize: 12 }
+const chartColors = { allowed: 'var(--decision-allow)', blocked: 'var(--decision-block)', challenged: 'var(--decision-challenge)' }
+const tooltip = { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, color: 'var(--foreground)', fontSize: 12 }
+const axisTick = { fill: 'var(--muted-foreground)', fontSize: 12 }
 
 function VolumeChart({ data }: { data: { label: string; Total: number; Flagged: number }[] }) {
   return <div className="volume-chart" role="img" aria-label="Area chart of total and flagged transactions over the selected time range">
     <ResponsiveContainer width="100%" height="100%" minWidth={0} initialDimension={{ width: 555, height: 224 }}>
-      <AreaChart data={data} margin={{ top: 10, right: 8, left: -23, bottom: 0 }}>
+      <AreaChart data={data} margin={{ top: 10, right: 7, left: -17, bottom: 0 }}>
         <defs>
-          <linearGradient id="volume-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#37dabb" stopOpacity={0.26} /><stop offset="100%" stopColor="#37dabb" stopOpacity={0.01} /></linearGradient>
-          <linearGradient id="flagged-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#f6ba69" stopOpacity={0.12} /><stop offset="100%" stopColor="#f6ba69" stopOpacity={0.01} /></linearGradient>
+          <linearGradient id="volume-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor={chartColors.allowed} stopOpacity={0.48} /><stop offset="100%" stopColor={chartColors.allowed} stopOpacity={0.02} /></linearGradient>
+          <linearGradient id="flagged-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor={chartColors.challenged} stopOpacity={0.22} /><stop offset="100%" stopColor={chartColors.challenged} stopOpacity={0.01} /></linearGradient>
         </defs>
-        <CartesianGrid vertical={false} stroke="#26323e" strokeDasharray="3 5" />
-        <XAxis dataKey="label" tickLine={false} axisLine={false} minTickGap={18} tickMargin={9} tick={{ fill: '#8e9eb1', fontSize: 11 }} />
-        <YAxis allowDecimals={false} tickLine={false} axisLine={false} tickMargin={8} tick={{ fill: '#8e9eb1', fontSize: 11 }} />
-        <Tooltip contentStyle={tooltip} labelStyle={{ color: '#bcc9d6' }} itemStyle={{ color: '#edf3fa' }} />
-        <Area type="monotone" dataKey="Total" stroke="#3bdfbc" strokeWidth={2.5} fill="url(#volume-fill)" isAnimationActive={false} />
-        <Area type="monotone" dataKey="Flagged" stroke="#f6ba69" strokeWidth={1.7} fill="url(#flagged-fill)" isAnimationActive={false} />
+        <CartesianGrid vertical={false} stroke="var(--chart-grid)" strokeDasharray="4 4" />
+        <XAxis dataKey="label" tickLine={false} axisLine={false} minTickGap={18} tickMargin={9} tick={axisTick} />
+        <YAxis allowDecimals={false} tickLine={false} axisLine={false} tickMargin={10} tick={axisTick} />
+        <Tooltip contentStyle={tooltip} labelStyle={{ color: 'var(--muted-foreground)' }} itemStyle={{ color: 'var(--foreground)' }} />
+        <Area type="monotone" dataKey="Total" stroke={chartColors.allowed} strokeWidth={2.7} fill="url(#volume-fill)" isAnimationActive={false} />
+        <Area type="monotone" dataKey="Flagged" stroke={chartColors.challenged} strokeWidth={2} fill="url(#flagged-fill)" isAnimationActive={false} />
       </AreaChart>
     </ResponsiveContainer>
   </div>
@@ -44,7 +45,7 @@ export function Evaluation({ metrics: m }: { metrics: Metrics }) {
     ['Balanced score', m.balancedScore === null ? '—' : m.balancedScore.toFixed(1) + ' / 100'],
     ['Pending challenges', count(m.pendingChallenges)],
   ]
-  return <Card><PanelHeader title="Performance evaluation" description={count(m.attempts - m.pendingChallenges) + ' final fraud decisions · ' + count(m.latencySamples) + ' measured decisions'} />
+  return <Card className="evaluation-panel"><PanelHeader title="Performance evaluation" description={count(m.attempts - m.pendingChallenges) + ' final fraud decisions · ' + count(m.latencySamples) + ' measured decisions'} />
     <dl className="facts-grid evaluation-grid">{values.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
     <p className="panel-note">Pending challenges enter the score after resolution. The balanced score gives fraud recall and legitimate acceptance equal weight. A dash means the metric has insufficient data.</p>
   </Card>
@@ -76,7 +77,7 @@ export function Overview({ view, onOpen, onLive }: { view: SessionView; onOpen: 
     { name: 'Blocked', value: metrics.decisions.BLOCK ?? 0, fill: chartColors.blocked },
   ]
   return <>
-    <PageHeading eyebrow="MONITORING WORKSPACE" title="Fraud overview" description={session.name + ' · Seed ' + session.seed}
+    <PageHeading title="Fraud overview" description={session.name + ' · Seed ' + session.seed}
       actions={<><Button variant="outline" disabled={view.busy} onClick={() => void run(() => api.export(session.id))}><ArrowDownToLine size={16} /> Export transfers</Button>
       <Button onClick={onLive}><Activity size={16} /> Open live arena <ArrowRight size={15} /></Button></>} />
     <div className="metric-grid">
@@ -98,7 +99,7 @@ export function Overview({ view, onOpen, onLive }: { view: SessionView; onOpen: 
           {metrics.attempts > 0 && <ResponsiveContainer width="100%" height="100%" minWidth={0} initialDimension={{ width: 160, height: 142 }}>
             <PieChart>
               <Pie data={decisions} dataKey="value" nameKey="name" startAngle={90} endAngle={-270}
-                innerRadius={47} outerRadius={65} paddingAngle={3} cornerRadius={4} stroke="none" isAnimationActive={false}>
+                innerRadius={50} outerRadius={70} paddingAngle={3} cornerRadius={5} stroke="none" isAnimationActive={false}>
                 {decisions.map(decision => <Cell key={decision.name} fill={decision.fill} />)}
               </Pie>
             </PieChart>

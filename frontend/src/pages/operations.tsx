@@ -32,7 +32,7 @@ export function LiveArena({ view, alerts, onOpen, onSelect, onBots }: {
   const ended = finished(session)
   const nextAction = session.status === 'RUNNING' ? 'PAUSE' : session.status === 'PAUSED' ? 'RESUME' : 'START'
   const active = settings.data?.bots.filter(bot => bot.enabled)
-  return <><PageHeading eyebrow="SIMULATION OPERATIONS" title="Live fraud arena" description={session.name} actions={<>
+  return <><PageHeading title="Live fraud arena" description={session.name} actions={<>
     <Button variant="outline" onClick={onBots}><BotIcon size={16} /> Configure bots</Button>
     <Button disabled={busy} onClick={() => command(ended ? 'RESET' : nextAction)}>{session.status === 'RUNNING' ? <Pause size={16} /> : <Play size={16} />}
       {ended ? 'Reset as new session' : title(nextAction) + ' simulation'}</Button></>} />
@@ -49,8 +49,9 @@ export function LiveArena({ view, alerts, onOpen, onSelect, onBots }: {
       <Card><PanelHeader title="Active bots" description={active && active.length + ' enabled'} /><LoadState error={settings.error} loading={!settings.data} />
         <div className="active-bots">{active?.map(bot => <div key={bot.slot}><BotIcon size={15} /><span>{title(bot.profile)} · {bot.slot}</span></div>)}</div>
         {active?.length === 0 && <Empty title="All bots are disabled" />}</Card>
-      <Card><PanelHeader title="Fraud alerts" description="Recent initial challenges and blocks" />
-        {alerts.length ? alerts.map(tx => <AlertItem key={tx.id} tx={tx} accounts={view.accounts} onOpen={() => onOpen(tx)} />) : <Empty title="No fraud alerts" />}</Card>
+      <Card className="arena-alerts"><PanelHeader title="Fraud alerts" description="Recent initial challenges and blocks" />
+        {alerts.length ? <div className="alert-list">{alerts.map(tx => <AlertItem key={tx.id} tx={tx} accounts={view.accounts} onOpen={() => onOpen(tx)} />)}</div>
+          : <Empty title="No fraud alerts" />}</Card>
     </div>
     <Card className="table-panel"><PanelHeader title="Live transaction feed" action={<select className="select-control" aria-label="Filter decisions" value={filter} onChange={e => setFilter(e.target.value)}>
       <option value="">All decisions</option>{['ALLOW', 'CHALLENGE', 'BLOCK'].map(d => <option key={d}>{d}</option>)}</select>} />
@@ -87,7 +88,7 @@ export function Investigation({ view, transactionId, onOpen, onReview }: { view:
   const tx = selected.data
   const sender = tx && view.accounts.find(account => account.id === tx.senderId)
   const recipient = tx && view.accounts.find(account => account.id === tx.receiverId)
-  return <><PageHeading eyebrow="CASE WORKSPACE" title="Fraud investigation" description={'Trace transfers and related accounts in ' + view.session.name + '.'} />
+  return <><PageHeading title="Fraud investigation" description={'Trace transfers and related accounts in ' + view.session.name + '.'} />
     {detail && <LoadState error={selected.error || label.error} loading={!tx} />}
     {tx && <><div className="split-grid"><Card><PanelHeader title={'Transfer #' + tx.id} action={<DecisionBadge decision={tx.fraudDecision.outcome} />}
       description={label.data ? (label.data.syntheticFraud ? 'Labeled fraud' : 'Labeled legitimate') + ' · ' + title(label.data.profile) : undefined} />
@@ -114,7 +115,7 @@ export function ReviewCentre({ view, transactionId, onSelect, onInvestigate }: {
   const [history, setHistory] = useState(false)
   const detail = transactionId ? path(view) + '/transfers/' + transactionId : null
   const selected = useData<Transaction>(view.api, detail, view.revision, 4000)
-  return <><PageHeading eyebrow="ANALYST QUEUE" title="Review centre" description={'Challenge settlement for ' + view.session.name} />
+  return <><PageHeading title="Review centre" description={'Challenge settlement for ' + view.session.name} />
     <div className="review-layout"><Card className="table-panel"><PanelHeader title="Review queue" /><div className="segmented tabs">
       <button aria-pressed={!history} onClick={() => setHistory(false)}>Pending review</button><button aria-pressed={history} onClick={() => setHistory(true)}>Review history</button></div>
       <Transfers key={String(history)} view={view} params={history ? 'decision=CHALLENGE&resolved=true' : 'status=PENDING'} onOpen={onSelect} verification={!history} />
