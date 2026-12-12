@@ -12,6 +12,8 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.UUID;
 
 @Entity
 @Table(schema = "fraud_arena", name = "accounts")
@@ -29,9 +31,19 @@ public class Account {
     @Column(nullable = false, precision = Money.PRECISION, scale = Money.SCALE)
     private BigDecimal balance;
 
-    Account(String ownerName, BigDecimal openingBalance) {
+    @Column(length = 100)
+    private String ownerPrincipal;
+
+    private UUID simulationId;
+
+    private Instant createdAt;
+
+    Account(String ownerName, BigDecimal openingBalance, String ownerPrincipal, UUID simulationId, Instant createdAt) {
         this.ownerName = ownerName.strip();
         this.balance = openingBalance.setScale(Money.SCALE);
+        this.ownerPrincipal = ownerPrincipal;
+        this.simulationId = simulationId;
+        this.createdAt = createdAt;
     }
 
     public boolean hasFunds(BigDecimal amount) {

@@ -1,5 +1,3 @@
-BEGIN;
-
 ALTER TABLE fraud_arena.transfers ADD COLUMN IF NOT EXISTS device_id VARCHAR(100);
 ALTER TABLE fraud_arena.transfers ADD COLUMN IF NOT EXISTS fraud_outcome VARCHAR(16);
 ALTER TABLE fraud_arena.transfers ADD COLUMN IF NOT EXISTS fraud_score BIGINT;
@@ -31,5 +29,3 @@ CREATE TABLE IF NOT EXISTS fraud_arena.transfer_rule_hits (
 
 CREATE INDEX IF NOT EXISTS transfers_sender_device
     ON fraud_arena.transfers (sender_id, status, device_id);
-
-COMMIT;

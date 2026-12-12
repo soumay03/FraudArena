@@ -3,6 +3,8 @@ package com.fraudarena.common;
 import com.fraudarena.account.AccountNotFoundException;
 import com.fraudarena.transaction.IdempotencyConflictException;
 import com.fraudarena.transaction.SelfTransferException;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -17,6 +19,7 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
 import java.util.Map;
 
 @RestControllerAdvice
+@Slf4j
 class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(AccountNotFoundException.class)
@@ -32,6 +35,13 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(IdempotencyConflictException.class)
     ProblemDetail duplicateKey(IdempotencyConflictException exception) {
         return problem(HttpStatus.CONFLICT, "IDEMPOTENCY_KEY_CONFLICT", exception.getMessage());
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    ProblemDetail integrityError(DataIntegrityViolationException exception) {
+        log.atError().addKeyValue("errorType", exception.getClass().getSimpleName())
+                .log("A database write violated an integrity constraint");
+        return problem(HttpStatus.INTERNAL_SERVER_ERROR, "DATABASE_WRITE_FAILED", "The database write failed.");
     }
 
     @Override

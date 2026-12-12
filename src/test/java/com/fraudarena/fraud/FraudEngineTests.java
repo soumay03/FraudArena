@@ -8,6 +8,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 
 import static com.fraudarena.fraud.AccountContext.DeviceFamiliarity.KNOWN;
 import static com.fraudarena.fraud.AccountContext.DeviceFamiliarity.UNFAMILIAR;
@@ -15,13 +16,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class FraudEngineTests {
 
-    private static final FraudProperties SETTINGS = new FraudProperties(30, 70,
+    private static final FraudProperties SETTINGS = new FraudProperties(40, 70,
             new FraudProperties.Amount(new BigDecimal("10000.00"), 40),
             new FraudProperties.Velocity(Duration.ofMinutes(5), 6, 50),
             new FraudProperties.Device(30));
 
     @ParameterizedTest
-    @CsvSource({"29, ALLOW", "30, CHALLENGE", "69, CHALLENGE", "70, BLOCK"})
+    @CsvSource({"0, ALLOW", "39, ALLOW", "40, CHALLENGE", "69, CHALLENGE", "70, BLOCK", "100, BLOCK"})
     void decisionThresholdsAreInclusive(int points, FraudDecision.Outcome outcome) {
         FraudRule rule = (amount, context) -> new RuleResult("TEST", points, "Configured test signal.");
         var engine = new FraudEngine(List.of(rule), SETTINGS);
@@ -43,6 +44,19 @@ class FraudEngineTests {
         assertThat(decision.outcome()).isEqualTo(FraudDecision.Outcome.BLOCK);
         assertThat(decision.triggeredRules()).extracting(RuleResult::ruleId).containsExactly("AMOUNT", "DEVICE");
         assertThat(decision.triggeredRules()).allSatisfy(result -> assertThat(result.explanation()).isNotBlank());
+    }
+
+    @Test
+    void capsTheTotalAndAppliesWeightOverridesWithoutLosingExplanations() {
+        var properties = new FraudProperties(40, 70, SETTINGS.amount(), SETTINGS.velocity(), SETTINGS.device(),
+                Map.of("device", 0, "AMOUNT", 65));
+        var engine = new FraudEngine(List.of(new AmountRule(properties), new VelocityRule(properties),
+                new DeviceRule(properties)), properties);
+        var decision = engine.evaluate(new BigDecimal("10000.00"), new AccountContext(6, UNFAMILIAR));
+
+        assertThat(decision.score()).isEqualTo(100);
+        assertThat(decision.triggeredRules()).extracting(RuleResult::ruleId).containsExactly("AMOUNT", "VELOCITY");
+        assertThat(decision.triggeredRules()).extracting(RuleResult::points).containsExactly(65, 50);
     }
 
     @Test
