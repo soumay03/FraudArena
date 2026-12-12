@@ -11,7 +11,7 @@ npm.cmd ci
 npm.cmd run dev
 ```
 
-Open the development dashboard to go straight to Overview. Vite forwards `/api` to the backend. Override its default address with the `FRAUD_ARENA_API_PROXY` environment variable if needed. [Dashboard](http://127.0.0.1:5173/)
+Open the development dashboard to go straight to Live Fraud Arena. Vite forwards `/api` to the backend. Override its default address with the `FRAUD_ARENA_API_PROXY` environment variable if needed. [Dashboard](http://127.0.0.1:5173/)
 
 ## Production build and browser tests
 

@@ -75,12 +75,18 @@ class SimulationReportService {
                 .toList();
         var volume = jdbc.sql("""
                 select a.ordinal / :stride as tick, count(*) as attempts,
-                       sum(case when t.fraud_outcome <> 'ALLOW' then 1 else 0 end) as flagged
+                       sum(case when t.fraud_outcome = 'ALLOW' then 1 else 0 end) as allowed,
+                       sum(case when t.fraud_outcome = 'CHALLENGE' then 1 else 0 end) as challenged,
+                       sum(case when t.fraud_outcome = 'BLOCK' then 1 else 0 end) as blocked
                 from fraud_arena.simulation_attempts a join fraud_arena.transfers t on t.id = a.transfer_id
                 where a.simulation_id = :id group by 1 order by 1
                 """).param("id", id).param("stride", SimulationSettings.MAX_BOTS * SimulationSettings.MAX_EVENTS_PER_BOT)
-                .query((row, index) -> new Volume(SimulationSettings.EPOCH.plusSeconds(60L * row.getInt("tick")),
-                        row.getLong("attempts"), row.getLong("flagged"))).list();
+                .query((row, index) -> {
+                    long challenged = row.getLong("challenged");
+                    long blocked = row.getLong("blocked");
+                    return new Volume(SimulationSettings.EPOCH.plusSeconds(60L * row.getInt("tick")),
+                            row.getLong("attempts"), challenged + blocked, row.getLong("allowed"), challenged, blocked);
+                }).list();
         return new Report(id, overall, bots, rules, volume);
     }
 
@@ -102,7 +108,7 @@ class SimulationReportService {
         return total == 0 ? null : (double) count / total;
     }
 
-    record Volume(Instant at, long attempts, long flagged) {}
+    record Volume(Instant at, long attempts, long flagged, long allowed, long challenged, long blocked) {}
 
     record Report(UUID simulationId, Metrics overall, List<BotMetrics> bots, List<RuleMetrics> rules, List<Volume> volume) {
     }

@@ -1,10 +1,10 @@
 import { useState } from 'react'
-import { Activity, ArrowRight, Bot as BotIcon, Fingerprint, Pause, Play, Plus, Search, ShieldCheck, Square, Zap } from 'lucide-react'
-import { AlertItem, Badge, DecisionBadge, Empty, LoadState, PageHeading, Pagination, PanelHeader, Risk, StatusBadge, TransactionTable } from '@/components/dashboard'
+import { ArrowRight, Fingerprint, Search, ShieldCheck, Zap } from 'lucide-react'
+import { Badge, DecisionBadge, Empty, LoadState, PageHeading, Pagination, PanelHeader, Risk, StatusBadge, TransactionTable } from '@/components/dashboard'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { useData, type SessionView } from '@/api'
-import { accountName, count, date, finished, money, time, title, type Audit, type Decision, type Session, type Settings, type Transaction, type TransferPage } from '@/simulation'
+import { accountName, date, money, time, title, type Audit, type Decision, type Transaction, type TransferPage } from '@/simulation'
 
 type Open = (tx: Transaction) => void
 const path = (view: SessionView) => '/simulations/' + view.session.id
@@ -17,46 +17,6 @@ function Transfers({ view, params = '', onOpen, verification = false, size = 10 
   return <><LoadState error={result.error} loading={!result.data} />
     {result.data && <><TransactionTable accounts={view.accounts} transactions={result.data.transactions} onOpen={onOpen} showVerification={verification} />
       <Pagination result={result.data} onPage={setPage} /></>}</>
-}
-
-export function LiveArena({ view, alerts, onOpen, onSelect, onBots }: {
-  view: SessionView; alerts: Transaction[]; onOpen: Open; onSelect: (session: Session) => void; onBots: () => void
-}) {
-  const { session, busy, api, run, report } = view
-  const [filter, setFilter] = useState('')
-  const settings = useData<Settings>(api, path(view) + '/settings', view.revision)
-  const command = (action: string, extra = {}) => void run(async () => {
-    const next = await api.post<Session>(path(view) + '/commands', { action, ...extra })
-    if (next.id !== session.id) onSelect(next)
-  })
-  const ended = finished(session)
-  const nextAction = session.status === 'RUNNING' ? 'PAUSE' : session.status === 'PAUSED' ? 'RESUME' : 'START'
-  const active = settings.data?.bots.filter(bot => bot.enabled)
-  return <><PageHeading title="Live fraud arena" description={session.name} actions={<>
-    <Button variant="outline" onClick={onBots}><BotIcon size={16} /> Configure bots</Button>
-    <Button disabled={busy} onClick={() => command(ended ? 'RESET' : nextAction)}>{session.status === 'RUNNING' ? <Pause size={16} /> : <Play size={16} />}
-      {ended ? 'Reset as new session' : title(nextAction) + ' simulation'}</Button></>} />
-    <Card className="control-bar"><div className="control-session"><Activity /><strong>Tick {session.currentTick} / {session.maxTicks}</strong><StatusBadge status={session.status} /></div>
-      <div className="control-actions"><label className="inline-field">Ticks per second<select className="select-control" disabled={busy || ended} value={session.ticksPerSecond} onChange={e => command('SET_SPEED', { ticksPerSecond: Number(e.target.value) })}>
-        {Array.from({ length: 10 }, (_, i) => <option key={i + 1}>{i + 1}</option>)}</select></label>
-        <Button variant="outline" disabled={busy || ended || session.status === 'RUNNING'} onClick={() => command('STEP')}><Plus size={15} /> Advance one tick</Button>
-        <Button variant="ghost" disabled={busy || ended} onClick={() => command('STOP')}><Square size={14} /> End session</Button></div></Card>
-    <div className="arena-grid">
-      <Card><PanelHeader title="Attacker vs defender" description="Final outcomes for synthetic fraud" />
-        {report && <><dl className="facts-grid"><div><dt>Fraud stopped</dt><dd>{count(report.overall.truePositives)}</dd></div><div><dt>Fraud missed</dt><dd>{count(report.overall.falseNegatives)}</dd></div>
-          <div><dt>Legitimate stopped</dt><dd>{count(report.overall.falsePositives)}</dd></div><div><dt>Balanced score</dt><dd>{report.overall.balancedScore?.toFixed(1) ?? '—'}</dd></div></dl></>}
-      </Card>
-      <Card><PanelHeader title="Active bots" description={active && active.length + ' enabled'} /><LoadState error={settings.error} loading={!settings.data} />
-        <div className="active-bots">{active?.map(bot => <div key={bot.slot}><BotIcon size={15} /><span>{title(bot.profile)} · {bot.slot}</span></div>)}</div>
-        {active?.length === 0 && <Empty title="All bots are disabled" />}</Card>
-      <Card className="arena-alerts"><PanelHeader title="Fraud alerts" description="Recent initial challenges and blocks" />
-        {alerts.length ? <div className="alert-list">{alerts.map(tx => <AlertItem key={tx.id} tx={tx} accounts={view.accounts} onOpen={() => onOpen(tx)} />)}</div>
-          : <Empty title="No fraud alerts" />}</Card>
-    </div>
-    <Card className="table-panel"><PanelHeader title="Live transaction feed" action={<select className="select-control" aria-label="Filter decisions" value={filter} onChange={e => setFilter(e.target.value)}>
-      <option value="">All decisions</option>{['ALLOW', 'CHALLENGE', 'BLOCK'].map(d => <option key={d}>{d}</option>)}</select>} />
-      <Transfers key={filter} view={view} params={filter && 'decision=' + filter} onOpen={onOpen} /></Card>
-  </>
 }
 
 function AuditTrail({ view, id }: { view: SessionView; id: number }) {

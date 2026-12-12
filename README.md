@@ -18,7 +18,7 @@ npm.cmd --prefix frontend run build
 java -jar target/fraud-arena-0.0.1-SNAPSHOT.jar
 ```
 
-Open the local dashboard to go straight to **Overview**. New databases start with an empty simulation history. **Create a simulation** saves a READY session. **Live fraud arena → Advance one tick** runs one deterministic simulation step. **Start simulation** or **Resume simulation** enables automatic ticks. The backend also provides Swagger and health endpoints. [Dashboard](http://127.0.0.1:8080/) · [Swagger UI](http://127.0.0.1:8080/swagger-ui.html) · [Database and application health](http://127.0.0.1:8080/actuator/health)
+Open the local dashboard to go straight to **Live Fraud Arena**. New databases start with an empty simulation history. **Create a simulation** saves a READY session. **Advance one tick** runs one deterministic simulation step. **Start simulation** or **Resume simulation** enables automatic ticks. The backend also provides Swagger and health endpoints. [Dashboard](http://127.0.0.1:8080/) · [Swagger UI](http://127.0.0.1:8080/swagger-ui.html) · [Database and application health](http://127.0.0.1:8080/actuator/health)
 
 For frontend development, keep Spring Boot running and use the command below in another terminal. Vite proxies `/api` to `127.0.0.1:8080`. Set `FRAUD_ARENA_API_PROXY` in the Vite terminal if the backend uses another port. The packaged app serves both the API and the dashboard from one origin. [Development dashboard](http://127.0.0.1:5173/)
 
@@ -34,8 +34,7 @@ Flyway migrates new databases automatically. For an existing, manually installed
 
 | Screen | Backend behavior |
 | --- | --- |
-| Overview | Shows initial decisions, virtual-time activity, the confusion matrix, rates, financial outcomes, decision latency, and the balanced score for the selected session. |
-| Live fraud arena | Starts, pauses, resumes, steps, stops, changes speed, and resets sessions. The feed and notifications show committed attempts. A tick can produce zero, one, or several transfers. |
+| Live Fraud Arena | Controls the selected simulation and displays decision totals, activity charts, evaluation metrics, active bots, and fraud alerts. Exports session transfers as CSV. |
 | Fraud investigation | Searches paginated records by transfer, account, or device. Shows recorded rule hits and thresholds, settlement status, current balances, audit history, and related flagged transfers. Authorized operators can inspect the evaluation label. |
 | Review centre | Tracks pending and resolved challenges. Operators record verification. Reviewers supply a reason and approve verified transfers or reject pending ones. The audit trail identifies the actor and time. |
 | Bot management | Enables or disables individual bot slots and saves difficulty, action frequency, and intensity. Settings and per-bot metrics belong to the selected session. |
@@ -186,7 +185,7 @@ frontend/
     App.tsx                 Workspace navigation and selected session
     api.ts                  HTTP client, refresh, cancellation and errors
     simulation.ts           API types and display formatting
-    pages/                  Overview, live arena, investigation, review, settings and history
+    pages/                  Live arena, investigation, review, settings and history
     components/             Shared data tables, controls and charts' surrounding panels
   tests/workspace.spec.ts   Browser tests against a running backend
 src/main/java/com/fraudarena/

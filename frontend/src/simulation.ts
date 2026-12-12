@@ -32,7 +32,7 @@ export type Metrics = {
 export type Report = {
   simulationId: string; overall: Metrics; bots: { slot: number; metrics: Metrics }[]
   rules: { ruleId: string; hits: number; precision: number | null }[]
-  volume: { at: string; attempts: number; flagged: number }[]
+  volume: { at: string; attempts: number; flagged: number; allowed?: number; challenged?: number; blocked?: number }[]
 }
 
 export const money = (value: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(value)

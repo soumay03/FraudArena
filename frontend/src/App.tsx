@@ -1,25 +1,25 @@
 import { useEffect, useRef, useState } from 'react'
-import { Activity, Bell, Bot, ChevronRight, CircleCheck, CircleDot, ClipboardCheck, FlaskConical, History, LayoutDashboard, Menu, Radar, RefreshCw, SlidersHorizontal, X } from 'lucide-react'
+import { Activity, Bell, Bot, ChevronRight, CircleCheck, CircleDot, ClipboardCheck, FlaskConical, History, Menu, Radar, RefreshCw, SlidersHorizontal, X } from 'lucide-react'
 import { ArenaApi, errorMessage, useData, type Action, type SessionView } from '@/api'
 import { AlertItem, Empty, LoadState } from '@/components/dashboard'
 import { Button } from '@/components/ui/button'
 import { BotManagement, DetectionEngine } from '@/pages/configuration'
-import { CreateSession, SimulationHistory } from '@/pages/history'
-import { Investigation, LiveArena, ReviewCentre } from '@/pages/operations'
-import { Overview } from '@/pages/overview'
+import { CreateSession, SimulationCenter } from '@/pages/history'
+import { LiveArena } from '@/pages/live-arena'
+import { Investigation, ReviewCentre } from '@/pages/operations'
 import { title, type Account, type Report, type Session, type SessionPage, type TransferPage } from '@/simulation'
 
+const liveArenaPage = { id: 'live-arena', name: 'Live Fraud Arena', icon: Activity }
 const navigation = [
-  { group: 'WORKSPACE', items: [
-    { id: 'overview', name: 'Overview', icon: LayoutDashboard },
-    { id: 'live-arena', name: 'Live fraud arena', icon: Activity },
-    { id: 'investigation', name: 'Fraud investigation', icon: Radar },
-    { id: 'review', name: 'Review centre', icon: ClipboardCheck },
-  ] },
   { group: 'ADMINISTRATION', items: [
+    { id: 'history', name: 'Simulation Center', icon: History },
     { id: 'bots', name: 'Bot management', icon: Bot },
     { id: 'detection-engine', name: 'Detection engine', icon: SlidersHorizontal },
-    { id: 'history', name: 'Simulation history', icon: History },
+  ] },
+  { group: 'WORKSPACE', items: [
+    liveArenaPage,
+    { id: 'investigation', name: 'Fraud investigation', icon: Radar },
+    { id: 'review', name: 'Review centre', icon: ClipboardCheck },
   ] },
 ]
 const pages = navigation.flatMap(group => group.items)
@@ -46,7 +46,7 @@ export function App() {
   const [notice, setNotice] = useState<{ text: string; error?: boolean }>()
   const [menu, setMenu] = useState(false)
   const [alertsOpen, setAlertsOpen] = useState(false)
-  const active = pages.find(page => page.id === route.page) ?? pages[0]
+  const active = pages.find(page => page.id === route.page) ?? liveArenaPage
   const latest = useData<SessionPage>(api, route.session ? null : '/simulations?size=1', revision, 10000)
   const id = route.session ?? latest.data?.simulations[0]?.id
   const base = id ? '/simulations/' + encodeURIComponent(id) : null
@@ -70,11 +70,11 @@ export function App() {
     return () => { window.removeEventListener('hashchange', sync); window.removeEventListener('keydown', escape) }
   }, [])
   useEffect(() => {
-    if (id && !route.session) {
+    if (route.page === 'overview' || (id && !route.session)) {
       window.history.replaceState(null, '', href(active.id, id, route.transaction))
       setRoute(readRoute())
     }
-  }, [id, active.id, route.session, route.transaction])
+  }, [id, active.id, route.page, route.session, route.transaction])
   useEffect(() => { window.scrollTo(0, 0) }, [active.id, route.transaction, id])
   useEffect(() => {
     if (!notice || notice.error) return
@@ -89,7 +89,7 @@ export function App() {
   } : undefined
   return <div className="app-shell"><a className="skip-link" href="#main-content" onClick={e => { e.preventDefault(); document.getElementById('main-content')?.focus() }}>Skip to content</a>
     {menu && <button className="nav-scrim" aria-label="Close navigation" onClick={() => setMenu(false)} />}
-    <aside id="app-navigation" className={'sidebar' + (menu ? ' sidebar-open' : '')}><a className="brand" href={href('overview', id)}>
+    <aside id="app-navigation" className={'sidebar' + (menu ? ' sidebar-open' : '')}><a className="brand" href={href('live-arena', id)}>
       <img src="/arena-icon.svg" alt="" width="40" height="40" /><span><strong>Fraud <span>Arena</span></strong><small>Analyst workspace</small></span></a>
       <nav aria-label="Main navigation">{navigation.map(group => <div className="nav-group" key={group.group}><p>{group.group}</p>
         {group.items.map(({ id: page, name, icon: Icon }) => <a key={page} className="nav-item" aria-current={active.id === page ? 'page' : undefined} href={href(page, id)}>
@@ -110,9 +110,8 @@ export function App() {
       </div></header>
       <main tabIndex={-1} id="main-content" className="page-content" key={id ?? 'empty'}>
         <LoadState error={latest.error || session.error || accounts.error || report.error || alerts.error} />
-        {active.id === 'history' ? <SimulationHistory api={api} run={run} busy={busy} revision={revision} onSelect={select}
+        {active.id === 'history' ? <SimulationCenter api={api} run={run} busy={busy} revision={revision} onSelect={select}
           onInvestigate={s => navigate('investigation', undefined, s.id)} /> : view ? <>
-          {active.id === 'overview' && <Overview view={view} onOpen={open} onLive={() => navigate('live-arena')} />}
           {active.id === 'live-arena' && <LiveArena view={view} alerts={recent} onOpen={open} onSelect={select} onBots={() => navigate('bots')} />}
           {active.id === 'investigation' && <Investigation view={view} transactionId={route.transaction} onOpen={open} onReview={tx => navigate('review', tx.id)} />}
           {active.id === 'review' && <ReviewCentre view={view} transactionId={route.transaction} onSelect={tx => navigate('review', tx.id)} onInvestigate={open} />}

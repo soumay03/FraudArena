@@ -37,6 +37,20 @@ class SimulationTests extends HttpIntegrationTest {
         assertThat(originalReport.get("overall").get("trueNegatives").asLong()).isPositive();
         assertThat(originalReport.get("rules").valueStream().map(rule -> rule.get("ruleId").asString()).toList())
                 .contains("CIRCULAR", "COORDINATION", "DORMANCY", "FAILED_ATTEMPTS", "LOCATION", "VELOCITY");
+        var volume = originalReport.get("volume");
+        assertThat(volume).isNotEmpty();
+        for (var point : volume) {
+            long flagged = point.get("challenged").asLong() + point.get("blocked").asLong();
+            assertThat(point.get("flagged").asLong()).isEqualTo(flagged);
+            assertThat(point.get("attempts").asLong()).isEqualTo(point.get("allowed").asLong() + flagged);
+        }
+        var decisions = originalReport.get("overall").get("decisions");
+        assertThat(volume.valueStream().mapToLong(point -> point.get("allowed").asLong()).sum())
+                .isEqualTo(decisions.path("ALLOW").asLong(0));
+        assertThat(volume.valueStream().mapToLong(point -> point.get("challenged").asLong()).sum())
+                .isEqualTo(decisions.path("CHALLENGE").asLong(0));
+        assertThat(volume.valueStream().mapToLong(point -> point.get("blocked").asLong()).sum())
+                .isEqualTo(decisions.path("BLOCK").asLong(0));
 
         var reset = command(operator, first, "RESET", 201);
         String second = SESSIONS + "/" + reset.get("id").asString();

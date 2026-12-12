@@ -2,11 +2,11 @@ import { useEffect, useState } from 'react'
 import { ArrowDownToLine, ArrowRight, Plus } from 'lucide-react'
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { Empty, LoadState, PageHeading, Pagination, PanelHeader, StatusBadge } from '@/components/dashboard'
+import { Evaluation } from '@/components/evaluation'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { ArenaApi, errorMessage, useData, type Action } from '@/api'
 import { date, percent, title, type Metrics, type Report, type Session, type SessionPage } from '@/simulation'
-import { Evaluation } from './overview'
 
 export function CreateSession({ api, run, busy, onSelect }: { api: ArenaApi; run: Action; busy: boolean; onSelect: (session: Session) => void }) {
   const [name, setName] = useState('')
@@ -29,7 +29,7 @@ export function CreateSession({ api, run, busy, onSelect }: { api: ArenaApi; run
     </form></Card>
 }
 
-export function SimulationHistory({ api, run, busy, revision, onSelect, onInvestigate }: {
+export function SimulationCenter({ api, run, busy, revision, onSelect, onInvestigate }: {
   api: ArenaApi; run: Action; busy: boolean; revision: number; onSelect: (session: Session) => void; onInvestigate: (session: Session) => void
 }) {
   const [page, setPage] = useState(0)
@@ -58,7 +58,18 @@ export function SimulationHistory({ api, run, busy, revision, onSelect, onInvest
   const current = rows.find(s => s.id === selected) ?? rows[0]
   const metrics = reports.key === ids ? reports.metrics : undefined
   const trend = [...rows].reverse().map(s => ({ name: s.name, accuracy: metrics?.[s.id]?.detectionAccuracy, recall: metrics?.[s.id]?.recall }))
-  return <><PageHeading title="Simulation history" description="Open a saved run, compare results, or export its transfers." />
+  return <><PageHeading title="Simulation Center" description="Open a saved run, compare results, or export its transfers." />
+    <CreateSession api={api} run={run} busy={busy} onSelect={onSelect} />
+    {current && metrics && <><Card><PanelHeader title="Performance by session" description="Accuracy and recall for sessions on this page" />
+      <div className="history-chart" role="img" aria-label="Session accuracy and recall"><ResponsiveContainer width="100%" height="100%" minWidth={0}>
+        <LineChart data={trend}><CartesianGrid vertical={false} stroke="var(--chart-grid)" strokeDasharray="4 4" />
+          <XAxis dataKey="name" tick={{ fill: 'var(--muted-foreground)', fontSize: 12 }} />
+          <YAxis domain={[0,1]} tickFormatter={n => percent(n)} width={64} tick={{ fill: 'var(--muted-foreground)', fontSize: 12 }} />
+          <Tooltip contentStyle={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10 }}
+            formatter={n => typeof n === 'number' ? percent(n) : '—'} />
+          <Line dataKey="accuracy" name="Accuracy" stroke="var(--decision-allow)" isAnimationActive={false} />
+          <Line dataKey="recall" name="Recall" stroke="var(--accent-blue)" isAnimationActive={false} /></LineChart>
+      </ResponsiveContainer></div></Card><h2 className="report-heading">{current.name}</h2><Evaluation metrics={metrics[current.id]} /></>}
     <Card className="table-panel"><PanelHeader title="Sessions" action={<select className="select-control" aria-label="Filter sessions" value={filter} onChange={e => { setFilter(e.target.value); setPage(0) }}>
       <option value="">All states</option>{['READY','RUNNING','PAUSED','STOPPED','COMPLETED'].map(s => <option key={s} value={s}>{title(s)}</option>)}</select>} />
       <LoadState error={sessions.error || (reports.key === ids ? reports.error : undefined)} loading={!sessions.data} />
@@ -70,16 +81,5 @@ export function SimulationHistory({ api, run, busy, revision, onSelect, onInvest
               disabled={busy} onClick={() => void run(() => api.export(s.id))}><ArrowDownToLine size={15} /></Button></div></td></tr>)}</tbody></table></div> : <Empty title="No matching sessions" />}
         <Pagination result={sessions.data} onPage={setPage} /></>}
     </Card>
-    {current && metrics && <><Card><PanelHeader title="Performance by session" description="Accuracy and recall for sessions on this page" />
-      <div className="history-chart" role="img" aria-label="Session accuracy and recall"><ResponsiveContainer width="100%" height="100%" minWidth={0}>
-        <LineChart data={trend}><CartesianGrid vertical={false} stroke="var(--chart-grid)" strokeDasharray="4 4" />
-          <XAxis dataKey="name" tick={{ fill: 'var(--muted-foreground)', fontSize: 12 }} />
-          <YAxis domain={[0,1]} tickFormatter={n => percent(n)} width={64} tick={{ fill: 'var(--muted-foreground)', fontSize: 12 }} />
-          <Tooltip contentStyle={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10 }}
-            formatter={n => typeof n === 'number' ? percent(n) : '—'} />
-          <Line dataKey="accuracy" name="Accuracy" stroke="var(--decision-allow)" isAnimationActive={false} />
-          <Line dataKey="recall" name="Recall" stroke="var(--accent-blue)" isAnimationActive={false} /></LineChart>
-      </ResponsiveContainer></div></Card><h2 className="report-heading">{current.name}</h2><Evaluation metrics={metrics[current.id]} /></>}
-    <CreateSession api={api} run={run} busy={busy} onSelect={onSelect} />
   </>
 }
