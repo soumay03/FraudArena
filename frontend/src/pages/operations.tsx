@@ -9,14 +9,39 @@ import { accountName, date, money, time, title, type Audit, type Decision, type 
 type Open = (tx: Transaction) => void
 const path = (view: SessionView) => '/simulations/' + view.session.id
 
-function Transfers({ view, params = '', onOpen, verification = false, size = 10 }: {
-  view: SessionView; params?: string; onOpen: Open; verification?: boolean; size?: number
+function Transfers({ view, params = '', onOpen, review, size = 10 }: {
+  view: SessionView; params?: string; onOpen: Open; review?: { selectedId?: number }; size?: number
 }) {
   const [page, setPage] = useState(0)
   const result = useData<TransferPage>(view.api, path(view) + '/transfers?' + params + '&page=' + page + '&size=' + size, view.revision, 5000)
   return <><LoadState error={result.error} loading={!result.data} />
-    {result.data && <><TransactionTable accounts={view.accounts} transactions={result.data.transactions} onOpen={onOpen} showVerification={verification} />
+    {result.data && <>
+      {review
+        ? <ReviewEntries transactions={result.data.transactions} accounts={view.accounts} selectedId={review.selectedId} onOpen={onOpen} />
+        : <TransactionTable accounts={view.accounts} transactions={result.data.transactions} onOpen={onOpen} />}
       <Pagination result={result.data} onPage={setPage} /></>}</>
+}
+
+function ReviewEntries({ transactions, accounts, selectedId, onOpen }: {
+  transactions: Transaction[]; accounts: SessionView['accounts']; selectedId?: number; onOpen: Open
+}) {
+  if (!transactions.length) return <Empty title="No resolved challenges yet" detail="Resolved challenges for this session will appear here." />
+  return <ul className="review-entries" aria-label="Resolved challenges">{transactions.map(tx =>
+    <li className="review-entry" key={tx.id} data-selected={tx.id === selectedId}>
+      <div className="review-entry-heading">
+        <h3>Transfer #{tx.id}</h3>
+        <StatusBadge status={tx.status} />
+      </div>
+      <p className="review-entry-accounts">{accountName(accounts, tx.senderId)} → {accountName(accounts, tx.receiverId)}</p>
+      <div className="review-entry-footer">
+        <dl><div><dt>Amount</dt><dd className="amount">{money(tx.amount)}</dd></div>
+          <div><dt>Risk score</dt><dd><Risk tx={tx} /></dd></div>
+          <div><dt>Simulation time</dt><dd>{time(tx.createdAt)}</dd></div></dl>
+        <Button variant="outline" size="sm" aria-label={'View review for transfer #' + tx.id}
+          aria-current={tx.id === selectedId ? 'true' : undefined} onClick={() => onOpen(tx)}>View review <ArrowRight size={14} /></Button>
+      </div>
+    </li>
+  )}</ul>
 }
 
 function AuditTrail({ view, id }: { view: SessionView; id: number }) {
@@ -72,16 +97,19 @@ export function Investigation({ view, transactionId, onOpen, onReview }: { view:
 }
 
 export function ReviewCentre({ view, transactionId, onSelect, onInvestigate }: { view: SessionView; transactionId?: number; onSelect: Open; onInvestigate: Open }) {
-  const [history, setHistory] = useState(false)
   const detail = transactionId ? path(view) + '/transfers/' + transactionId : null
   const selected = useData<Transaction>(view.api, detail, view.revision, 4000)
   return <><PageHeading title="Review centre" description={'Challenge settlement for ' + view.session.name} />
-    <div className="review-layout"><Card className="table-panel"><PanelHeader title="Review queue" /><div className="segmented tabs">
-      <button aria-pressed={!history} onClick={() => setHistory(false)}>Pending review</button><button aria-pressed={history} onClick={() => setHistory(true)}>Review history</button></div>
-      <Transfers key={String(history)} view={view} params={history ? 'decision=CHALLENGE&resolved=true' : 'status=PENDING'} onOpen={onSelect} verification={!history} />
-    </Card><div>{detail ? <><LoadState error={selected.error} loading={!selected.data} />{selected.data && <ReviewForm key={selected.data.id} tx={selected.data} view={view} onInvestigate={onInvestigate} />}</> :
-      <Card><Empty title="Select a challenged transfer" detail="Open a row to view verification, settlement, and audit history." /></Card>}</div></div>
-    {selected.data && <AuditTrail view={view} id={selected.data.id} />}</>
+    <div className="review-layout">
+      <Card className="review-history"><PanelHeader title="Review history" />
+        <Transfers view={view} params="decision=CHALLENGE&resolved=true" onOpen={onSelect} review={{ selectedId: transactionId }} />
+      </Card>
+      {detail && <div className="review-detail">
+        <LoadState error={selected.error} loading={!selected.data} />
+        {selected.data && <><ReviewForm key={selected.data.id} tx={selected.data} view={view} onInvestigate={onInvestigate} />
+          <AuditTrail view={view} id={selected.data.id} /></>}
+      </div>}
+    </div></>
 }
 
 function ReviewForm({ tx, view, onInvestigate }: { tx: Transaction; view: SessionView; onInvestigate: Open }) {

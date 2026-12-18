@@ -254,6 +254,71 @@ class SimulationTests extends HttpIntegrationTest {
     }
 
     @Test
+    void deletesOwnedSessionDataWhileKeepingResetRuns() {
+        var operator = client("operator");
+        var population = List.of(Map.of("profile", "HIGH_VALUE", "count", 1, "frequency", 100));
+        String path = create(operator, 1, population);
+        command(operator, path, "STEP", 200);
+        var reset = command(operator, path, "RESET", 201);
+        String resetPath = SESSIONS + "/" + reset.get("id").asString();
+        var id = UUID.fromString(path.substring(SESSIONS.length() + 1));
+        var tx = get(operator, path + "/transfers").body().get("transactions").get(0);
+        long transfer = tx.get("id").asLong();
+        assertThat(tx.get("fraudDecision").get("triggeredRules")).isNotEmpty();
+        assertThat(get(operator, path + "/transfers/" + transfer + "/audit").body()).isNotEmpty();
+
+        String other = create(client("admin"), 1, population);
+        assertThat(post(operator, other + "/delete", Map.of()).status()).isEqualTo(404);
+        assertThat(post(client("reviewer"), path + "/delete", Map.of()).status()).isEqualTo(403);
+        assertThat(post(operator, path + "/delete", Map.of()).status()).isEqualTo(204);
+        assertThat(post(operator, path + "/delete", Map.of()).status()).isEqualTo(404);
+        assertThat(get(operator, path + "/report").status()).isEqualTo(404);
+        assertThat(get(operator, SESSIONS).body().get("simulations").valueStream()
+                .map(session -> session.get("id").asString()).toList()).doesNotContain(id.toString());
+        for (var table : List.of("accounts", "transfers", "simulation_attempts", "simulation_bots",
+                "simulation_wallets", "simulation_rule_weights")) {
+            assertThat(jdbc.queryForObject("select count(*) from fraud_arena." + table + " where simulation_id = ?",
+                    Long.class, id)).as(table).isZero();
+        }
+        for (var table : List.of("transfer_audit", "transfer_rule_hits")) {
+            assertThat(jdbc.queryForObject("select count(*) from fraud_arena." + table + " where transfer_id = ?",
+                    Long.class, transfer)).as(table).isZero();
+        }
+        assertThat(get(operator, resetPath).body().get("resetFrom").isNull()).isTrue();
+        command(operator, resetPath, "STEP", 200);
+        assertThat(get(operator, resetPath + "/report").body().get("overall").get("attempts").asInt()).isOne();
+        assertThat(get(client("admin"), other).status()).isEqualTo(200);
+    }
+
+    @Test
+    void appliesBotChangesAtomicallyAndReturnsDefaultsForCurrentSlots() {
+        var operator = client("operator");
+        String path = create(operator, 10, List.of(
+                Map.of("profile", "HIGH_VALUE", "count", 1, "frequency", 100),
+                Map.of("profile", "REGULAR_SHOPPER", "count", 1)));
+        String endpoint = path + "/settings/bots";
+        var before = get(operator, path + "/settings").body();
+        var first = Map.of("slot", 0, "settings", Map.of("enabled", true, "intensity", 2, "frequency", 50, "difficulty", "HARD"));
+        var secondSettings = Map.of("enabled", false, "intensity", 1, "frequency", 20, "difficulty", "EASY");
+        var second = Map.of("slot", 1, "settings", secondSettings);
+        assertThat(post(client("reviewer"), endpoint, Map.of("bots", List.of(first, second))).status()).isEqualTo(403);
+        assertThat(post(operator, endpoint, Map.of("bots", List.of(first, Map.of("slot", 2, "settings", secondSettings))))
+                .status()).isEqualTo(404);
+        assertThat(post(operator, endpoint, Map.of("bots", List.of(first, first))).status()).isEqualTo(400);
+        assertThat(post(operator, endpoint, Map.of("bots", List.of(first, Map.of("slot", 1, "settings", Map.of()))))
+                .status()).isEqualTo(400);
+        assertThat(get(operator, path + "/settings").body()).isEqualTo(before);
+        assertThat(post(operator, endpoint, Map.of("bots", List.of(first, second))).status()).isEqualTo(204);
+        var saved = get(operator, path + "/settings").body();
+        assertThat(saved.get("bots").get(0).get("frequency").asInt()).isEqualTo(50);
+        assertThat(saved.get("bots").get(1).get("enabled").asBoolean()).isFalse();
+        assertThat(saved.get("botDefaults").get("0").get("frequency").asInt()).isEqualTo(15);
+        assertThat(saved.get("botDefaults").get("1").get("difficulty").asString()).isEqualTo("NORMAL");
+        command(operator, path, "STOP", 200);
+        assertThat(post(operator, endpoint, Map.of("bots", List.of(first, second))).status()).isEqualTo(409);
+    }
+
+    @Test
     void databaseRejectsCrossSessionLinksAndInvalidDecisionMeasurements() {
         var admin = client("admin");
         var population = List.of(Map.of("profile", "REGULAR_SHOPPER", "count", 1, "frequency", 100));

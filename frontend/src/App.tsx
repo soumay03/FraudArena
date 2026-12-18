@@ -46,9 +46,10 @@ export function App() {
   const [notice, setNotice] = useState<{ text: string; error?: boolean }>()
   const [menu, setMenu] = useState(false)
   const [alertsOpen, setAlertsOpen] = useState(false)
+  const [removedSession, setRemovedSession] = useState<string>()
   const active = pages.find(page => page.id === route.page) ?? liveArenaPage
   const latest = useData<SessionPage>(api, route.session ? null : '/simulations?size=1', revision, 10000)
-  const id = route.session ?? latest.data?.simulations[0]?.id
+  const id = route.session ?? latest.data?.simulations.find(s => s.id !== removedSession)?.id
   const base = id ? '/simulations/' + encodeURIComponent(id) : null
   const session = useData<Session>(api, base, revision, 5000)
   const accounts = useData<Account[]>(api, base && base + '/accounts', revision, active.id === 'investigation' ? 5000 : 0)
@@ -84,6 +85,13 @@ export function App() {
   const navigate = (page: string, transaction?: number, chosen = id) => { window.location.hash = href(page, chosen, transaction); setAlertsOpen(false); setMenu(false) }
   const open = (tx: { id: number }) => navigate('investigation', tx.id)
   const select = (s: Session) => navigate('live-arena', undefined, s.id)
+  const onDeleted = (removed: string) => {
+    setRemovedSession(removed)
+    const selected = readRoute().session ?? id
+    if (removed !== selected) return
+    window.history.replaceState(null, '', href('history'))
+    setRoute(readRoute())
+  }
   const view: SessionView | undefined = session.data && accounts.data ? {
     api, session: session.data, accounts: accounts.data, report: report.data, revision, run, busy,
   } : undefined
@@ -111,7 +119,7 @@ export function App() {
       <main tabIndex={-1} id="main-content" className="page-content" key={id ?? 'empty'}>
         <LoadState error={latest.error || session.error || accounts.error || report.error || alerts.error} />
         {active.id === 'history' ? <SimulationCenter api={api} run={run} busy={busy} revision={revision} onSelect={select}
-          onInvestigate={s => navigate('investigation', undefined, s.id)} /> : view ? <>
+          onInvestigate={s => navigate('investigation', undefined, s.id)} onDeleted={onDeleted} /> : view ? <>
           {active.id === 'live-arena' && <LiveArena view={view} alerts={recent} onOpen={open} onSelect={select} onBots={() => navigate('bots')} />}
           {active.id === 'investigation' && <Investigation view={view} transactionId={route.transaction} onOpen={open} onReview={tx => navigate('review', tx.id)} />}
           {active.id === 'review' && <ReviewCentre view={view} transactionId={route.transaction} onSelect={tx => navigate('review', tx.id)} onInvestigate={open} />}

@@ -53,20 +53,20 @@ export function Empty({ title, detail }: { title: string; detail?: string }) {
   return <div className="empty"><SearchX size={21} /><strong>{title}</strong>{detail && <p>{detail}</p>}</div>
 }
 
-export function TransactionTable({ transactions, accounts, onOpen, showVerification = false, actionLabel = 'Investigate' }: {
-  transactions: Transaction[]; accounts: Account[]; onOpen: (tx: Transaction) => void; showVerification?: boolean; actionLabel?: string;
+export function TransactionTable({ transactions, accounts, onOpen, actionLabel = 'Investigate' }: {
+  transactions: Transaction[]; accounts: Account[]; onOpen: (tx: Transaction) => void; actionLabel?: string;
 }) {
   if (!transactions.length) return <Empty title="No transactions found" detail="Transactions matching this view will appear here." />
   return <div className="table-wrap"><table>
     <thead><tr><th scope="col">Transaction</th><th scope="col">Account</th><th scope="col">Amount</th><th scope="col">Risk score</th>
-      <th scope="col">{showVerification ? 'Verification' : 'Decision'}</th><th scope="col">Settlement</th><th scope="col">Virtual time</th><th scope="col"><span className="sr-only">Open transaction</span></th></tr></thead>
+      <th scope="col">Decision</th><th scope="col">Settlement</th><th scope="col">Virtual time</th><th scope="col"><span className="sr-only">Open transaction</span></th></tr></thead>
     <tbody>{transactions.map(tx => <tr key={tx.id}>
       <td><button className="transaction-link" onClick={() => onOpen(tx)}>
         <span className="transaction-icon"><ArrowLeftRight size={15} /></span><span className="mono">{tx.id}</span>
       </button></td>
       <td><span className="account-cell"><span className="small-avatar">{initials(accountName(accounts, tx.senderId))}</span>{accountName(accounts, tx.senderId)}</span></td>
       <td className="amount">{money(tx.amount)}</td><td><Risk tx={tx} /></td>
-      <td>{showVerification ? <StatusBadge status={tx.verifiedAt ? 'Verified' : 'Pending'} /> : <DecisionBadge decision={tx.fraudDecision.outcome} />}</td>
+      <td><DecisionBadge decision={tx.fraudDecision.outcome} /></td>
       <td><StatusBadge status={tx.status} /></td><td className="muted no-wrap">{time(tx.createdAt)}</td>
       <td><button className="icon-link" aria-label={actionLabel + ' ' + tx.id} onClick={() => onOpen(tx)}><ArrowRight size={16} /></button></td>
     </tr>)}</tbody>

@@ -19,8 +19,11 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import static com.fraudarena.simulation.SimulationSettings.*;
 import static com.fraudarena.simulation.SimulationSettings.Status.*;
@@ -82,6 +85,13 @@ class SimulationService {
                 .orElseThrow(SimulationService::notFound).response();
     }
 
+    @Transactional
+    public void delete(UUID id, Caller caller) {
+        var simulation = lockOwned(id, caller);
+        ledger.deleteSessionData(id);
+        simulations.delete(simulation);
+    }
+
     @Transactional(readOnly = true)
     public void requireReportAccess(UUID id, Caller caller) {
         simulations.findById(id).filter(row -> caller.admin() || caller.name().equals(row.getOwnerPrincipal()))
@@ -101,7 +111,10 @@ class SimulationService {
                 .filter(row -> caller.admin() || caller.name().equals(row.getOwnerPrincipal()))
                 .orElseThrow(SimulationService::notFound);
         var defaults = properties.defaultPolicy();
-        return new Settings(simulation.policy(defaults), defaults, ledger.bots(id));
+        var bots = ledger.bots(id);
+        var botDefaults = bots.stream().collect(Collectors.toMap(Bot::slot,
+                bot -> new BotUpdate(true, bot.profile().defaultFrequency, DEFAULT_INTENSITY, simulation.getDifficulty())));
+        return new Settings(simulation.policy(defaults), defaults, bots, botDefaults);
     }
 
     @Transactional
@@ -117,12 +130,28 @@ class SimulationService {
     @Transactional
     public void changeBot(UUID id, int slot, BotUpdate update, Caller caller) {
         lockOwned(id, caller).requireEditable();
+        updateBot(id, slot, update);
+    }
+
+    @Transactional
+    public void changeBots(UUID id, BotChanges changes, Caller caller) {
+        lockOwned(id, caller).requireEditable();
+        var slots = new HashSet<Integer>();
+        for (var bot : changes.bots()) {
+            if (!slots.add(bot.slot())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Supply each bot slot only once.");
+            }
+            updateBot(id, bot.slot(), bot.settings());
+        }
+    }
+
+    private void updateBot(UUID id, int slot, BotUpdate update) {
         if (!ledger.updateBot(id, slot, update)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Bot slot was not found.");
         }
     }
 
-    record Settings(RiskPolicy policy, RiskPolicy defaults, List<Bot> bots) {}
+    record Settings(RiskPolicy policy, RiskPolicy defaults, List<Bot> bots, Map<Integer, BotUpdate> botDefaults) {}
 
     private Simulation lockOwned(UUID id, Caller caller) {
         return simulations.findByIdForUpdate(id)
@@ -144,7 +173,7 @@ class SimulationService {
         for (var group : population) {
             var profile = group.profile();
             int frequency = group.frequency() == null ? profile.defaultFrequency : group.frequency();
-            int intensity = group.intensity() == null ? 1 : group.intensity();
+            int intensity = group.intensity() == null ? DEFAULT_INTENSITY : group.intensity();
             var difficulty = group.difficulty() == null ? config.difficulty() : group.difficulty();
             for (int index = 0; index < group.count(); index++) {
                 var balance = profile == Profile.CARD_TESTING ? CARD_TEST_BALANCE : BOT_BALANCE;

@@ -5,6 +5,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 
 import java.time.Instant;
@@ -14,6 +15,7 @@ import java.util.UUID;
 public final class SimulationSettings {
 
     static final int MAX_BOTS = 40;
+    static final int DEFAULT_INTENSITY = 1;
     static final int MAX_EVENTS_PER_BOT = 8;
     static final Instant EPOCH = Instant.parse("2025-01-01T10:00:00Z");
 
@@ -62,6 +64,12 @@ public final class SimulationSettings {
 
     public record BotUpdate(@NotNull Boolean enabled, @Min(1) @Max(100) int frequency,
                             @Min(1) @Max(5) int intensity, @NotNull Difficulty difficulty) {
+    }
+
+    public record BotChange(@NotNull @PositiveOrZero Integer slot, @NotNull @Valid BotUpdate settings) {
+    }
+
+    public record BotChanges(@NotNull @Size(min = 1, max = MAX_BOTS) List<@NotNull @Valid BotChange> bots) {
     }
 
     record Bot(int slot, Profile profile, long accountId, int frequency, int intensity, Difficulty difficulty,

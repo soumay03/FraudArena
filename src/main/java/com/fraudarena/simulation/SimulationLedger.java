@@ -17,6 +17,24 @@ class SimulationLedger {
 
     private final JdbcClient jdbc;
 
+    void deleteSessionData(UUID id) {
+        // Wait for reviews and expiry to release transfer locks before removing their audit rows.
+        jdbc.sql("select id from fraud_arena.transfers where simulation_id = :id order by id for update")
+                .param("id", id).query(row -> {});
+
+        for (var table : List.of("transfer_audit", "transfer_rule_hits")) {
+            jdbc.sql("delete from fraud_arena." + table + """
+                     where transfer_id in (select id from fraud_arena.transfers where simulation_id = :id)
+                    """).param("id", id).update();
+        }
+        // Delete dependent rows before their parents. Hibernate removes the rule weights with the session.
+        for (var table : List.of("simulation_attempts", "transfers", "simulation_bots", "simulation_wallets", "accounts")) {
+            jdbc.sql("delete from fraud_arena." + table + " where simulation_id = :id").param("id", id).update();
+        }
+        jdbc.sql("update fraud_arena.simulations set reset_from = null where reset_from = :id")
+                .param("id", id).update();
+    }
+
     void addBot(UUID simulationId, Bot bot) {
         jdbc.sql("""
                 insert into fraud_arena.simulation_bots

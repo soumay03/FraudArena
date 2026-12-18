@@ -35,8 +35,8 @@ class SimulationWorker {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void tick(UUID simulationId, Instant dispatchedAt) {
-        var simulation = simulations.findByIdForUpdate(simulationId).orElseThrow();
-        if (!simulation.isDue(dispatchedAt)) {
+        var simulation = simulations.findByIdForUpdate(simulationId).orElse(null);
+        if (simulation == null || !simulation.isDue(dispatchedAt)) {
             return;
         }
         applyTick(simulation);

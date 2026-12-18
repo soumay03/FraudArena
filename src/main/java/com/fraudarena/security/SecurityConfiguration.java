@@ -53,7 +53,7 @@ class SecurityConfiguration {
                         .requestMatchers(HttpMethod.POST, "/api/transfers/*/review").hasAnyRole("ADMIN", "REVIEWER")
                         .requestMatchers(HttpMethod.POST, "/api/simulations/*/transfers/*/review")
                         .hasAnyRole("ADMIN", "REVIEWER")
-                        .requestMatchers(HttpMethod.POST, "/api/simulations", "/api/simulations/*/commands",
+                        .requestMatchers(HttpMethod.POST, "/api/simulations", "/api/simulations/*/commands", "/api/simulations/*/delete",
                                 "/api/simulations/*/settings/**", "/api/simulations/*/transfers/*/verify").hasAnyRole("ADMIN", "OPERATOR")
                         .requestMatchers("/api/simulations/**").hasAnyRole("ADMIN", "OPERATOR", "REVIEWER")
                         .requestMatchers(HttpMethod.POST, "/api/accounts", "/api/transfers", "/api/transfers/*/verify")

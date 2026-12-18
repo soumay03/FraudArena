@@ -20,21 +20,6 @@ function EvaluationFacts({ values }: { values: string[][] }) {
   )}</dl>
 }
 
-export function Evaluation({ metrics: m }: { metrics: Metrics }) {
-  const stats = diagnosticValues(m)
-  const values = [
-    ['True positives', count(m.truePositives)], ['True negatives', count(m.trueNegatives)],
-    ['False positives', count(m.falsePositives)], ['False negatives', count(m.falseNegatives)],
-    stats.precision, stats.recall, stats.f1, stats.accuracy, stats.falsePositiveRate,
-    ['Fraud loss', money(m.fraudLossAmount)], ['Prevented fraud', money(m.preventedFraudAmount)],
-    stats.latency, stats.balancedScore, ['Pending challenges', count(m.pendingChallenges)],
-  ]
-  return <Card className="evaluation-panel"><PanelHeader title="Performance evaluation" description={count(m.attempts - m.pendingChallenges) + ' final fraud decisions · ' + count(m.latencySamples) + ' measured decisions'} />
-    <EvaluationFacts values={values} />
-    <p className="panel-note">Pending challenges enter the score after resolution. The balanced score gives fraud recall and legitimate acceptance equal weight. A dash means the metric has insufficient data.</p>
-  </Card>
-}
-
 function PaymentOutcomes({ title, blocked, allowed }: { title: string; blocked: number; allowed: number }) {
   const total = blocked + allowed
   const ring = total ? `conic-gradient(var(--decision-block) ${blocked / total * 100}%, var(--decision-allow) 0)` : undefined

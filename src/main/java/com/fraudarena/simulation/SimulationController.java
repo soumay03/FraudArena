@@ -65,6 +65,12 @@ class SimulationController {
         return simulations.get(id, Caller.from(actor));
     }
 
+    @PostMapping(value = "/{id}/delete", consumes = "application/json")
+    ResponseEntity<Void> delete(@PathVariable UUID id, Authentication actor) {
+        simulations.delete(id, Caller.from(actor));
+        return ResponseEntity.noContent().build();
+    }
+
     @PostMapping(value = "/{id}/commands", consumes = "application/json")
     ResponseEntity<Session> command(@PathVariable UUID id, @Valid @RequestBody Command command, Authentication actor) {
         var session = simulations.command(id, command, Caller.from(actor));
@@ -87,6 +93,12 @@ class SimulationController {
     ResponseEntity<Void> bot(@PathVariable UUID id, @PathVariable @PositiveOrZero int slot,
                              @Valid @RequestBody BotUpdate update, Authentication actor) {
         simulations.changeBot(id, slot, update, Caller.from(actor));
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping(value = "/{id}/settings/bots", consumes = "application/json")
+    ResponseEntity<Void> bots(@PathVariable UUID id, @Valid @RequestBody BotChanges changes, Authentication actor) {
+        simulations.changeBots(id, changes, Caller.from(actor));
         return ResponseEntity.noContent().build();
     }
 

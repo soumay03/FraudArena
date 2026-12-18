@@ -21,7 +21,8 @@ export type TransferPage = Page & { transactions: Transaction[] }
 export type Audit = { action: string; actor: string; fromStatus: Settlement | null; toStatus: Settlement; occurredAt: string; detail: string | null }
 export type Bot = { slot: number; profile: string; accountId: number; attacker: boolean; enabled: boolean; difficulty: Difficulty; frequency: number; intensity: number }
 export type Policy = { challengeThreshold: number; blockThreshold: number; weights: Record<string, number> }
-export type Settings = { policy: Policy; defaults: Policy; bots: Bot[] }
+export type BotUpdate = Pick<Bot, 'enabled' | 'frequency' | 'intensity' | 'difficulty'>
+export type Settings = { policy: Policy; defaults: Policy; bots: Bot[]; botDefaults: Record<number, BotUpdate> }
 export type Metrics = {
   attempts: number; pendingChallenges: number; truePositives: number; trueNegatives: number; falsePositives: number; falseNegatives: number
   precision: number | null; recall: number | null; f1Score: number | null; detectionAccuracy: number | null

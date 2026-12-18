@@ -141,8 +141,10 @@ All simulation paths below use `/api/simulations/{id}` as their session prefix. 
 | `POST /api/simulations`, `GET /api/simulations` | Create a session or list visible sessions, optionally filtered by status |
 | `GET {prefix}`, `GET {prefix}/accounts` | Session state and scoped accounts with balances |
 | `POST {prefix}/commands` | START, PAUSE, RESUME, STOP, RESET, SET_SPEED, or STEP |
-| `GET {prefix}/settings` | Current session policy, server defaults and bot slots |
+| `POST {prefix}/delete` | Permanently delete a session and its simulation data |
+| `GET {prefix}/settings` | Current session policy, bot slots, and defaults for both |
 | `POST {prefix}/settings/risk`, `POST {prefix}/settings/bots/{slot}` | Save all weights and both thresholds, or update one bot's settings |
+| `POST {prefix}/settings/bots` | Save changes to multiple bot slots in one transaction |
 | `GET {prefix}/transfers` | Paginated history with optional `status`, `decision`, `flagged`, `resolved`, `search`, `accountId`, or `relatedTo` |
 | `GET {prefix}/transfers/{transferId}` | Recorded decision, rule hits, timing and settlement |
 | `POST {prefix}/transfers/{transferId}/verify`, `POST …/review`, `GET …/audit` | Verify, approve or reject, and inspect audit events |
