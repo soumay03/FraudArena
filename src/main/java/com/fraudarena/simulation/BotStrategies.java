@@ -35,8 +35,8 @@ class BotStrategies {
             entry(NEW_CUSTOMER, input -> shopping(input, 8, 2_000, false)),
             entry(INFREQUENT_USER, input -> shopping(input, 12, 900, false)));
 
-    List<Intent> plan(long seed, Bot bot, int tick, List<Long> wallets) {
-        var random = new SplittableRandom(seed ^ (0x9E3779B97F4A7C15L * (tick + 1))
+    List<Intent> plan(long randomKey, Bot bot, int tick, List<Long> wallets) {
+        var random = new SplittableRandom(randomKey ^ (0x9E3779B97F4A7C15L * (tick + 1))
                 ^ (0xD1B54A32D192ED03L * (bot.slot() + 1)));
         boolean establishBaseline = bot.profile() == ACCOUNT_TAKEOVER && tick == 0;
         if (!establishBaseline && random.nextInt(100) >= bot.frequency()) {

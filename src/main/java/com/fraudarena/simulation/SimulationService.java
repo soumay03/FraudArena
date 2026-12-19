@@ -23,6 +23,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.stream.Collectors;
 
 import static com.fraudarena.simulation.SimulationSettings.*;
@@ -36,6 +37,8 @@ class SimulationService {
     private static final BigDecimal BOT_BALANCE = new BigDecimal("100000.00");
     private static final BigDecimal WALLET_BALANCE = new BigDecimal("1000000.00");
     private static final BigDecimal CARD_TEST_BALANCE = new BigDecimal("2.00");
+    private static final EnumSet<Profile> ALWAYS_ACTIVE_PROFILES = EnumSet.of(Profile.HIGH_VALUE,
+            Profile.REGULAR_SHOPPER, Profile.HIGH_INCOME, Profile.BUSINESS);
 
     private final SimulationRepository simulations;
     private final SimulationLedger ledger;
@@ -45,9 +48,11 @@ class SimulationService {
 
     @Transactional
     public Session create(Create config, Caller caller) {
-        var population = config.population() == null ? defaultPopulation() : config.population();
+        boolean defaultBots = config.population() == null;
+        var population = defaultBots ? defaultPopulation(config.difficulty()) : config.population();
         validatePopulation(population);
-        return create(config, population, caller.name(), null, properties.defaultPolicy());
+        return create(config, population, caller.name(), null, properties.defaultPolicy(), defaultBots,
+                ThreadLocalRandom.current().nextLong());
     }
 
     @Transactional
@@ -64,9 +69,10 @@ class SimulationService {
             var population = ledger.bots(id).stream()
                     .map(bot -> new Population(bot.profile(), 1, bot.frequency(), bot.intensity(), bot.difficulty(), bot.enabled()))
                     .toList();
-            var config = new Create(simulation.getName(), simulation.getSeed(), simulation.getDifficulty(),
+            var config = new Create(simulation.getName(), simulation.getDifficulty(),
                     simulation.getTicksPerSecond(), simulation.getMaxTicks(), population);
-            return create(config, population, simulation.getOwnerPrincipal(), id, simulation.policy(properties.defaultPolicy()));
+            return create(config, population, simulation.getOwnerPrincipal(), id, simulation.policy(properties.defaultPolicy()),
+                    simulation.isDefaultBots(), simulation.getRandomKey());
         }
         simulation.command(command, Instant.now());
         if (command.action() == Action.STEP) {
@@ -113,7 +119,7 @@ class SimulationService {
         var defaults = properties.defaultPolicy();
         var bots = ledger.bots(id);
         var botDefaults = bots.stream().collect(Collectors.toMap(Bot::slot,
-                bot -> new BotUpdate(true, bot.profile().defaultFrequency, DEFAULT_INTENSITY, simulation.getDifficulty())));
+                bot -> defaultBotSettings(bot.profile(), simulation.getDifficulty(), simulation.isDefaultBots())));
         return new Settings(simulation.policy(defaults), defaults, bots, botDefaults);
     }
 
@@ -159,8 +165,9 @@ class SimulationService {
                 .orElseThrow(SimulationService::notFound);
     }
 
-    private Session create(Create config, List<Population> population, String owner, UUID resetFrom, RiskPolicy policy) {
-        var simulation = new Simulation(config, owner, resetFrom, Instant.now());
+    private Session create(Create config, List<Population> population, String owner, UUID resetFrom, RiskPolicy policy,
+                           boolean defaultBots, long randomKey) {
+        var simulation = new Simulation(config, owner, resetFrom, Instant.now(), defaultBots, randomKey);
         simulation.setPolicy(policy);
         simulation = simulations.saveAndFlush(simulation);
         var id = simulation.getId();
@@ -206,8 +213,21 @@ class SimulationService {
         }
     }
 
-    private static List<Population> defaultPopulation() {
-        return Arrays.stream(Profile.values()).map(profile -> new Population(profile, 1, null, null, null, true)).toList();
+    private static List<Population> defaultPopulation(Difficulty difficulty) {
+        return Arrays.stream(Profile.values()).map(profile -> {
+            var settings = defaultBotSettings(profile, difficulty, true);
+            return new Population(profile, 1, settings.frequency(), settings.intensity(), settings.difficulty(), settings.enabled());
+        }).toList();
+    }
+
+    private static BotUpdate defaultBotSettings(Profile profile, Difficulty difficulty, boolean defaultBots) {
+        boolean activeByDefault = ALWAYS_ACTIVE_PROFILES.contains(profile) || switch (profile) {
+            case ACCOUNT_TAKEOVER -> difficulty != Difficulty.EASY;
+            case STRUCTURING, COORDINATED -> difficulty == Difficulty.HARD;
+            default -> false;
+        };
+        return new BotUpdate(!defaultBots || activeByDefault,
+                defaultBots && activeByDefault ? 100 : profile.defaultFrequency, DEFAULT_INTENSITY, difficulty);
     }
 
     private static ResponseStatusException notFound() {

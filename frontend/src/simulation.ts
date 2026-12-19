@@ -1,9 +1,10 @@
 export type Decision = 'ALLOW' | 'CHALLENGE' | 'BLOCK'
 export type Settlement = 'COMPLETED' | 'PENDING' | 'BLOCKED' | 'FAILED' | 'REJECTED' | 'EXPIRED'
 export type Difficulty = 'EASY' | 'NORMAL' | 'HARD'
+export const MAX_TICKS_PER_SECOND = 20
 export type Status = 'READY' | 'RUNNING' | 'PAUSED' | 'STOPPED' | 'COMPLETED'
 export type Session = {
-  id: string; name: string; seed: number; difficulty: Difficulty; currentTick: number
+  id: string; name: string; difficulty: Difficulty; currentTick: number
   maxTicks: number; ticksPerSecond: number; status: Status; createdAt: string; resetFrom: string | null
 }
 export type Page = { page: number; size: number; totalElements: number; totalPages: number }

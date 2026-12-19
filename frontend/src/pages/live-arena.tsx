@@ -5,8 +5,8 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { AlertItem, Badge, Empty, LoadState, Metric, PageHeading, PanelHeader, StatusBadge } from '@/components/dashboard'
 import { ArenaEvaluation } from '@/components/evaluation'
-import { useData, type SessionView } from '@/api'
-import { count, finished, percent, title, type Report, type Session, type Settings, type Transaction } from '@/simulation'
+import { useData, type Resource, type SessionView } from '@/api'
+import { count, finished, MAX_TICKS_PER_SECOND, percent, title, type Report, type Session, type Settings, type Transaction, type TransferPage } from '@/simulation'
 
 const hour = 3600000
 const dayLabel = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit', hourCycle: 'h23' })
@@ -46,9 +46,11 @@ function VolumeChart({ data, series }: { data: VolumeBucket[]; series: readonly 
 
 
 function ArenaReport({ report }: { report: Report }) {
-  const [range, setRange] = useState(ranges[2])
+  const [selectedRange, setSelectedRange] = useState<(typeof ranges)[number]>()
   const metrics = report.overall
   const until = report.volume.length ? Date.parse(report.volume[report.volume.length - 1].at) : null
+  const span = until === null ? 0 : until - Date.parse(report.volume[0].at)
+  const range = selectedRange ?? ranges.find(option => span < option.hours * hour) ?? ranges[ranges.length - 1]
   const period = range.hours * hour
   const since = (until ?? 0) - period
   const step = period / range.points
@@ -81,8 +83,8 @@ function ArenaReport({ report }: { report: Report }) {
       <Metric label="Blocked" value={count(decisions[2].value)} note="Initial engine decision" tone="rose" icon={CircleSlash2} />
     </div>
     <div className="chart-grid">
-      <Card className="volume-panel"><PanelHeader title="Transaction volume" description="Attempts and initial decisions by simulation time" action={<div className="range-control" aria-label="Chart time range">
-        <Clock3 size={14} />{ranges.map(option => <button key={option.label} aria-pressed={option === range} onClick={() => setRange(option)}>{option.label}</button>)}
+      <Card className="volume-panel"><PanelHeader title="Transaction volume" description="Attempts and initial decisions by simulation time" action={<div className="range-control" role="group" aria-label="Chart time range">
+        <Clock3 size={14} />{ranges.map(option => <button key={option.label} aria-pressed={option === range} onClick={() => setSelectedRange(option)}>{option.label}</button>)}
       </div>} />
         {until === null ? <p className="panel-note">The first recorded tick will appear here.</p> : <VolumeChart data={chart} series={series} />}
         <div className="chart-legend history-legend">{series.map(({ key, color }) =>
@@ -112,7 +114,7 @@ function ArenaReport({ report }: { report: Report }) {
 }
 
 export function LiveArena({ view, alerts, onOpen, onSelect, onBots }: {
-  view: SessionView; alerts: Transaction[]; onOpen: (tx: Transaction) => void; onSelect: (session: Session) => void; onBots: () => void
+  view: SessionView; alerts: Resource<TransferPage>; onOpen: (tx: Transaction) => void; onSelect: (session: Session) => void; onBots: () => void
 }) {
   const { session, busy, api, run, report, accounts, revision } = view
   const path = '/simulations/' + session.id
@@ -127,7 +129,7 @@ export function LiveArena({ view, alerts, onOpen, onSelect, onBots }: {
   const activeRules = settings.data && Object.entries(settings.data.policy.weights)
     .filter(([, weight]) => weight > 0).sort(([a], [b]) => a.localeCompare(b))
   return <>
-    <PageHeading title="Live Fraud Arena" description={session.name + ' · Seed ' + session.seed} actions={<>
+    <PageHeading title="Live Fraud Arena" description={session.name} actions={<>
       <Button variant="outline" disabled={busy} onClick={() => void run(() => api.export(session.id))}><ArrowDownToLine size={16} /> Export transfers</Button>
       <Button variant="outline" onClick={onBots}><BotIcon size={16} /> Configure bots</Button>
       <Button disabled={busy} onClick={() => command(ended ? 'RESET' : nextAction)}>{session.status === 'RUNNING' ? <Pause size={16} /> : <Play size={16} />}
@@ -135,7 +137,7 @@ export function LiveArena({ view, alerts, onOpen, onSelect, onBots }: {
     </>} />
     <Card className="control-bar"><div className="control-session"><Activity /><strong>Tick {session.currentTick} / {session.maxTicks}</strong><StatusBadge status={session.status} /></div>
       <div className="control-actions"><label className="inline-field">Ticks per second<select className="select-control" disabled={busy || ended} value={session.ticksPerSecond} onChange={e => command('SET_SPEED', { ticksPerSecond: Number(e.target.value) })}>
-        {Array.from({ length: 10 }, (_, i) => <option key={i + 1}>{i + 1}</option>)}</select></label>
+        {Array.from({ length: MAX_TICKS_PER_SECOND }, (_, i) => <option key={i + 1}>{i + 1}</option>)}</select></label>
         <Button variant="outline" disabled={busy || ended || session.status === 'RUNNING'} onClick={() => command('STEP')}><Plus size={15} /> Advance one tick</Button>
         <Button variant="ghost" disabled={busy || ended} onClick={() => command('STOP')}><Square size={14} /> End session</Button></div></Card>
     {report ? <ArenaReport report={report} /> : <LoadState loading />}
@@ -151,7 +153,9 @@ export function LiveArena({ view, alerts, onOpen, onSelect, onBots }: {
         {activeRules?.length === 0 && <Empty title="All detection rules are disabled" />}</Card>
     </div>
     <Card className="arena-alerts"><PanelHeader title="Fraud alerts" description="Recent initial challenges and blocks" />
-      {alerts.length ? <div className="alert-list">{alerts.map(tx => <AlertItem key={tx.id} tx={tx} accounts={accounts} onOpen={() => onOpen(tx)} />)}</div>
-        : <Empty title="No fraud alerts" />}</Card>
+      <LoadState error={alerts.error} loading={!alerts.data} />
+      {alerts.data && (alerts.data.transactions.length
+        ? <div className="alert-list">{alerts.data.transactions.map(tx => <AlertItem key={tx.id} tx={tx} accounts={accounts} onOpen={() => onOpen(tx)} />)}</div>
+        : <Empty title="No fraud alerts" />)}</Card>
   </>
 }

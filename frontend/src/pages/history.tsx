@@ -5,25 +5,35 @@ import { Empty, LoadState, PageHeading, Pagination, PanelHeader, StatusBadge } f
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { ArenaApi, errorMessage, useData, type Action } from '@/api'
-import { date, percent, title, type Metrics, type Report, type Session, type SessionPage } from '@/simulation'
+import { date, MAX_TICKS_PER_SECOND, percent, title, type Difficulty, type Metrics, type Report, type Session, type SessionPage } from '@/simulation'
+
+const difficultyDescriptions: Record<Difficulty, string> = {
+  EASY: 'One fraud profile alongside three legitimate bots. Runs for 20 ticks.',
+  NORMAL: 'Two fraud profiles alongside three legitimate bots. Runs for 20 ticks.',
+  HARD: 'Four fraud profiles alongside three legitimate bots, with more attempts per tick. Runs for 20 ticks.',
+}
 
 export function CreateSession({ api, run, busy, onSelect }: { api: ArenaApi; run: Action; busy: boolean; onSelect: (session: Session) => void }) {
   const [name, setName] = useState('')
-  return <Card className="threshold-panel"><PanelHeader title="Create a simulation" description="A new run starts ready. Configure its bots and rules before the first tick." />
+  const [difficulty, setDifficulty] = useState<Difficulty>('NORMAL')
+  const [speed, setSpeed] = useState('2')
+  return <Card className="threshold-panel"><PanelHeader title="Create a simulation" description={difficultyDescriptions[difficulty]} />
     <form className="create-form" onSubmit={e => {
       e.preventDefault()
-      const form = new FormData(e.currentTarget)
       void run(async () => {
-        const session = await api.post<Session>('/simulations', { name: name.trim(), seed: Number(form.get('seed')),
-          difficulty: form.get('difficulty'), ticksPerSecond: Number(form.get('speed')), maxTicks: Number(form.get('ticks')) })
+        const session = await api.post<Session>('/simulations', { name: name.trim(), difficulty, ticksPerSecond: Number(speed) })
         onSelect(session)
       }, 'Simulation created.')
     }}>
       <label className="field">Session name<input className="number-control" maxLength={100} required value={name} onChange={e => setName(e.target.value)} /></label>
-      <label className="field">Seed<input className="number-control" type="number" name="seed" required step="1" min={Number.MIN_SAFE_INTEGER} max={Number.MAX_SAFE_INTEGER} defaultValue="42" /></label>
-      <label className="field">Difficulty<select className="select-control" name="difficulty" defaultValue="NORMAL">{['EASY','NORMAL','HARD'].map(d => <option key={d} value={d}>{title(d)}</option>)}</select></label>
-      <label className="field">Tick limit<input className="number-control" type="number" name="ticks" required min="1" max="1000" defaultValue="60" /></label>
-      <label className="field">Ticks per second<input className="number-control" type="number" name="speed" required min="1" max="10" defaultValue="2" /></label>
+      <label className="field">Difficulty<select className="select-control" value={difficulty} onChange={e => setDifficulty(e.target.value as Difficulty)}>
+        {Object.keys(difficultyDescriptions).map(mode => <option key={mode} value={mode}>{title(mode)}</option>)}</select></label>
+      <div className="field">
+        <span id="simulation-speed-limit">Maximum {MAX_TICKS_PER_SECOND} ticks per second</span>
+        <label className="field">Ticks per second<input className="number-control" type="number" required min="1" max={MAX_TICKS_PER_SECOND}
+          aria-describedby="simulation-speed-limit" value={speed} onChange={e => setSpeed(e.target.valueAsNumber > MAX_TICKS_PER_SECOND
+            ? String(MAX_TICKS_PER_SECOND) : e.target.value)} /></label>
+      </div>
       <Button type="submit" disabled={busy || !name.trim()}><Plus size={16} /> Create session</Button>
     </form></Card>
 }
@@ -69,6 +79,23 @@ export function SimulationCenter({ api, run, busy, revision, onSelect, onInvesti
   }
   return <><PageHeading title="Simulation Center" description="Open a saved run, compare results, or export its transfers." />
     <CreateSession api={api} run={run} busy={busy} onSelect={onSelect} />
+    <Card className="table-panel"><PanelHeader title="Sessions" action={<select className="select-control" aria-label="Filter sessions" value={filter} onChange={e => { setFilter(e.target.value); setPage(0) }}>
+      <option value="">All states</option>{['READY','RUNNING','PAUSED','STOPPED','COMPLETED'].map(s => <option key={s} value={s}>{title(s)}</option>)}</select>} />
+      <LoadState error={sessions.error || (reports.key === ids ? reports.error : undefined)} loading={!sessions.data} />
+      {sessions.data && <>{rows.length ? <div className="table-wrap session-table"><table role="table" aria-label="Saved sessions">
+        <thead role="rowgroup"><tr role="row">{['Session', 'Created', 'Status', 'Tick', 'Accuracy', 'Actions'].map(label =>
+          <th key={label} role="columnheader" scope="col">{label}</th>)}</tr></thead>
+        <tbody role="rowgroup">{rows.map(s => <tr key={s.id} role="row"><td role="cell">{s.name}</td>
+          <td role="cell"><span className="session-fact" aria-hidden="true">Created</span>{date(s.createdAt)}</td>
+          <td role="cell"><span className="session-fact" aria-hidden="true">Status</span><StatusBadge status={s.status} /></td>
+          <td role="cell"><span className="session-fact" aria-hidden="true">Tick</span>{s.currentTick} / {s.maxTicks}</td>
+          <td role="cell"><span className="session-fact" aria-hidden="true">Accuracy</span>{percent(metrics?.[s.id]?.detectionAccuracy ?? null)}</td>
+          <td role="cell"><div className="table-actions"><Button variant="outline" size="sm" onClick={() => onSelect(s)}>Open <ArrowRight size={14} /></Button>
+            <Button variant="ghost" size="sm" onClick={() => onInvestigate(s)}>Investigate</Button><Button variant="ghost" size="icon" aria-label={'Download ' + s.name}
+              disabled={busy} onClick={() => void run(() => api.export(s.id))}><ArrowDownToLine size={15} /></Button>
+            <Button variant="danger" size="sm" disabled={busy} aria-label={'Delete ' + s.name} onClick={() => deleteSession(s)}><Trash2 size={14} /> Delete</Button></div></td></tr>)}</tbody></table></div> : <Empty title="No matching sessions" />}
+        <Pagination result={sessions.data} onPage={setPage} /></>}
+    </Card>
     {rows.length > 0 && metrics && <Card><PanelHeader title="Performance by session" description="Accuracy and recall for sessions on this page" />
       <div className="history-chart" role="img" aria-label="Session accuracy and recall"><ResponsiveContainer width="100%" height="100%" minWidth={0}>
         <LineChart data={trend}><CartesianGrid vertical={false} stroke="var(--chart-grid)" strokeDasharray="4 4" />
@@ -79,17 +106,5 @@ export function SimulationCenter({ api, run, busy, revision, onSelect, onInvesti
           <Line dataKey="accuracy" name="Accuracy" stroke="var(--decision-allow)" isAnimationActive={false} />
           <Line dataKey="recall" name="Recall" stroke="var(--accent-blue)" isAnimationActive={false} /></LineChart>
       </ResponsiveContainer></div></Card>}
-    <Card className="table-panel"><PanelHeader title="Sessions" action={<select className="select-control" aria-label="Filter sessions" value={filter} onChange={e => { setFilter(e.target.value); setPage(0) }}>
-      <option value="">All states</option>{['READY','RUNNING','PAUSED','STOPPED','COMPLETED'].map(s => <option key={s} value={s}>{title(s)}</option>)}</select>} />
-      <LoadState error={sessions.error || (reports.key === ids ? reports.error : undefined)} loading={!sessions.data} />
-      {sessions.data && <>{rows.length ? <div className="table-wrap"><table><thead><tr><th>Session</th><th>Created</th><th>Status</th><th>Tick</th><th>Accuracy</th><th>Actions</th></tr></thead>
-        <tbody>{rows.map(s => <tr key={s.id}><td>{s.name}</td>
-          <td>{date(s.createdAt)}</td><td><StatusBadge status={s.status} /></td><td>{s.currentTick} / {s.maxTicks}</td><td>{percent(metrics?.[s.id]?.detectionAccuracy ?? null)}</td>
-          <td><div className="table-actions"><Button variant="outline" size="sm" onClick={() => onSelect(s)}>Open <ArrowRight size={14} /></Button>
-            <Button variant="ghost" size="sm" onClick={() => onInvestigate(s)}>Investigate</Button><Button variant="ghost" size="icon" aria-label={'Download ' + s.name}
-              disabled={busy} onClick={() => void run(() => api.export(s.id))}><ArrowDownToLine size={15} /></Button>
-            <Button variant="danger" size="sm" disabled={busy} aria-label={'Delete ' + s.name} onClick={() => deleteSession(s)}><Trash2 size={14} /> Delete</Button></div></td></tr>)}</tbody></table></div> : <Empty title="No matching sessions" />}
-        <Pagination result={sessions.data} onPage={setPage} /></>}
-    </Card>
   </>
 }

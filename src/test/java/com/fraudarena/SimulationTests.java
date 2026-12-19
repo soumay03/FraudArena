@@ -22,7 +22,83 @@ class SimulationTests extends HttpIntegrationTest {
     private static final String SESSIONS = "/api/simulations";
 
     @Test
-    void executesEveryProfileAndReplaysTheSameSeedAcrossIsolatedRuns() throws Exception {
+    void defaultRunProducesOneHundredAttemptsAcrossTheThreeDecisions() throws Exception {
+        var operator = client("operator");
+        var response = post(operator, SESSIONS, Map.of("name", "Default run", "difficulty", "NORMAL",
+                "ticksPerSecond", 20));
+        assertThat(response.status()).isEqualTo(201);
+        assertThat(response.body().has("seed")).isFalse();
+        assertThat(response.body().has("randomKey")).isFalse();
+        assertThat(response.body().get("maxTicks").asInt()).isEqualTo(20);
+        assertThat(response.body().get("ticksPerSecond").asInt()).isEqualTo(20);
+        String path = SESSIONS + "/" + response.body().get("id").asString();
+        var settings = get(operator, path + "/settings").body();
+        assertThat(settings.get("bots")).hasSize(Profile.values().length);
+        assertThat(settings.get("bots").valueStream().filter(bot -> bot.get("enabled").asBoolean())
+                .map(bot -> bot.get("profile").asString()).toList())
+                .containsExactlyInAnyOrder("HIGH_VALUE", "ACCOUNT_TAKEOVER", "REGULAR_SHOPPER", "HIGH_INCOME", "BUSINESS");
+
+        command(operator, path, "START", 200);
+        awaitCompletion(operator, path);
+        var overall = get(operator, path + "/report").body().get("overall");
+        assertThat(overall.get("attempts").asLong()).isEqualTo(100);
+        assertThat(get(operator, path + "/transfers").body().get("totalElements").asLong()).isEqualTo(100);
+        for (String decision : List.of("ALLOW", "CHALLENGE", "BLOCK")) {
+            long matches = get(operator, path + "/transfers?decision=" + decision).body().get("totalElements").asLong();
+            assertThat(matches).isPositive().isEqualTo(overall.get("decisions").path(decision).asLong(0));
+        }
+    }
+
+    @Test
+    void difficultyPresetsApplyToBotLineupsAndDefaults() {
+        var operator = client("operator");
+        var expectedFraudProfiles = Map.of(
+                "EASY", List.of("HIGH_VALUE"),
+                "NORMAL", List.of("HIGH_VALUE", "ACCOUNT_TAKEOVER"),
+                "HARD", List.of("HIGH_VALUE", "ACCOUNT_TAKEOVER", "STRUCTURING", "COORDINATED"));
+        var expectedAttempts = Map.of("EASY", 4, "NORMAL", 5, "HARD", 12);
+        for (var preset : expectedFraudProfiles.entrySet()) {
+            var difficulty = preset.getKey();
+            var created = post(operator, SESSIONS, Map.of("name", difficulty + " run", "difficulty", difficulty,
+                    "ticksPerSecond", 2));
+            assertThat(created.status()).isEqualTo(201);
+            String path = SESSIONS + "/" + created.body().get("id").asString();
+            var settings = get(operator, path + "/settings").body();
+            var enabled = settings.get("bots").valueStream().filter(bot -> bot.get("enabled").asBoolean()).toList();
+            assertThat(enabled.stream().filter(bot -> bot.get("attacker").asBoolean())
+                    .map(bot -> bot.get("profile").asString()).toList()).containsExactlyElementsOf(preset.getValue());
+            assertThat(enabled.stream().filter(bot -> !bot.get("attacker").asBoolean())).hasSize(3);
+            assertThat(settings.get("bots").valueStream().toList()).allSatisfy(bot -> {
+                assertThat(bot.get("difficulty").asString()).isEqualTo(difficulty);
+                var defaults = settings.get("botDefaults").get(bot.get("slot").asString());
+                assertThat(defaults.get("enabled")).isEqualTo(bot.get("enabled"));
+                assertThat(defaults.get("difficulty")).isEqualTo(bot.get("difficulty"));
+            });
+            command(operator, path, "STEP", 200);
+            assertThat(get(operator, path + "/report").body().get("overall").get("attempts").asInt())
+                    .isEqualTo(expectedAttempts.get(difficulty));
+        }
+    }
+
+    @Test
+    void enforcesTheSpeedCapOnCreateAndSpeedChanges() {
+        var operator = client("operator");
+        assertThat(post(operator, SESSIONS, Map.of("name", "Too fast", "difficulty", "NORMAL",
+                "ticksPerSecond", 21)).status()).isEqualTo(400);
+        var path = create(operator, 3, List.of(Map.of("profile", "REGULAR_SHOPPER", "count", 1)));
+        assertThat(post(operator, path + "/commands", Map.of("action", "SET_SPEED", "ticksPerSecond", 20))
+                .body().get("ticksPerSecond").asInt()).isEqualTo(20);
+        assertThat(post(operator, path + "/commands", Map.of("action", "SET_SPEED", "ticksPerSecond", 21)).status())
+                .isEqualTo(400);
+        var id = UUID.fromString(path.substring(SESSIONS.length() + 1));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> jdbc.update(
+                "update fraud_arena.simulations set ticks_per_second = 21 where id = ?", id))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        assertThat(get(operator, path).body().get("ticksPerSecond").asInt()).isEqualTo(20);
+    }
+
+    @Test
+    void executesEveryProfileAndReplaysItsActivityAfterReset() throws Exception {
         var operator = client("operator");
         var population = Arrays.stream(Profile.values())
                 .map(profile -> Map.of("profile", profile.name(), "count", 1, "frequency", 100)).toList();
@@ -348,7 +424,7 @@ class SimulationTests extends HttpIntegrationTest {
     }
 
     private String create(RestClient client, int ticks, List<? extends Map<String, ?>> population) {
-        var response = post(client, SESSIONS, Map.of("name", "Seeded demo", "seed", 42, "difficulty", "NORMAL",
+        var response = post(client, SESSIONS, Map.of("name", "Simulation demo", "difficulty", "NORMAL",
                 "ticksPerSecond", 10, "maxTicks", ticks, "population", population));
         assertThat(response.status()).isEqualTo(201);
         return SESSIONS + "/" + response.body().get("id").asString();

@@ -9,14 +9,19 @@ You need Java 21, Node.js with npm, and a PostgreSQL database. Run the commands 
 1. Copy `.env.example` to `.env` if you need a new configuration.
 2. For Supabase, open **Connect → Session pooler**, copy its host, port and full username, and use the database password. A typical JDBC URL is `jdbc:postgresql://<pooler-host>:5432/postgres?sslmode=require`. Supply `FRAUD_ARENA_DB_URL`, `FRAUD_ARENA_DB_USERNAME` and `FRAUD_ARENA_DB_PASSWORD`. For local PostgreSQL, create a database such as `fraud_arena_dev` and use `jdbc:postgresql://127.0.0.1:5432/fraud_arena_dev` with its credentials. The migration user needs permission to create and alter the `fraud_arena` schema. [Supabase connection guide](https://supabase.com/docs/guides/database/connecting-to-postgres)
 3. The backend reads the root `.env` as Java properties. Use unquoted values, escape literal backslashes, and avoid accidental trailing whitespace. [Configuration example](.env.example)
-4. Build the dashboard, package it with Spring Boot, and run the JAR.
+4. Build the dashboard once and rebuild it when you change the frontend. Start the backend from the current source.
 
 ```powershell
 npm.cmd --prefix frontend ci
 npm.cmd --prefix frontend run build
-.\mvnw.cmd '-Dmaven.repo.local=.maven-cache' --no-transfer-progress clean verify
-java -jar target/fraud-arena-0.0.1-SNAPSHOT.jar
+node scripts/start-local.mjs
 ```
+
+The Windows launcher uses the existing Maven cache and starts Spring Boot without packaging a JAR or compiling tests. Running it twice reuses the server on that port. If another application is using port 8080, run `node scripts/start-local.mjs 8081` and open `http://127.0.0.1:8081/`. On macOS and Linux, use `./mvnw spring-boot:run`.
+
+In IntelliJ, use the project's **Fraud Arena** run configuration. Use **Rerun** in that configuration to replace its current instance on port 8080.
+
+To package a fresh JAR for distribution, run `.\mvnw.cmd '-Dmaven.repo.local=.maven-cache' --no-transfer-progress clean verify` after building the dashboard.
 
 Open the local dashboard to go straight to **Live Fraud Arena**. New databases start with an empty simulation history. **Create a simulation** saves a READY session. **Advance one tick** runs one deterministic simulation step. **Start simulation** or **Resume simulation** enables automatic ticks. The backend also provides Swagger and health endpoints. [Dashboard](http://127.0.0.1:8080/) · [Swagger UI](http://127.0.0.1:8080/swagger-ui.html) · [Database and application health](http://127.0.0.1:8080/actuator/health)
 
@@ -35,11 +40,11 @@ Flyway migrates new databases automatically. For an existing, manually installed
 | Screen | Backend behavior |
 | --- | --- |
 | Live Fraud Arena | Controls the selected simulation and displays decision totals, activity charts, evaluation metrics, active bots, and fraud alerts. Exports session transfers as CSV. |
-| Fraud investigation | Searches paginated records by transfer, account, or device. Shows recorded rule hits and thresholds, settlement status, current balances, audit history, and related flagged transfers. Authorized operators can inspect the evaluation label. |
-| Review centre | Tracks pending and resolved challenges. Operators record verification. Reviewers supply a reason and approve verified transfers or reject pending ones. The audit trail identifies the actor and time. |
-| Bot management | Enables or disables individual bot slots and saves difficulty, action frequency, and intensity. Settings and per-bot metrics belong to the selected session. |
+| Fraud investigation | Shows challenged transfers with pending and resolved filters. Open a case to see rule hits, the evaluation label, and the audit trail. Operators record verification. Reviewers supply a reason and approve verified transfers or reject pending ones. |
+| Review centre | Shows all transaction attempts as cards with the original fraud decision and current settlement status. Filter by decision or search by transfer, account, or device. Open a transfer for account balances, risk signals, audit history, and related activity. |
+| Bot management | Enables or disables individual bot slots, saves difficulty and chance per tick, and shows each bot's allowed, challenged, and blocked attempts. Settings and metrics belong to the selected session. |
 | Detection engine | Edits weights for 14 rules and the two score thresholds. Restoring defaults loads the server's configured defaults into the editor. Saving applies them to future assessments. |
-| Simulation history | Lists and filters saved sessions, opens past investigations, compares accuracy and recall, and exports the session's transfer ledger as CSV. |
+| Simulation Center | Creates 20-tick sessions with Easy, Normal, or Hard bot presets and a requested speed of 1–20 ticks per second. Lists and filters saved sessions, opens past investigations, compares accuracy and recall, and exports the session's transfer ledger as CSV. |
 
 The local dashboard can manage all saved simulations and records new review actions as `local-workspace`. Keep the server bound to loopback for this single-user workflow. Database credentials stay in Spring Boot.
 
@@ -66,7 +71,7 @@ The defaults can be changed in Spring configuration. A session snapshots the eff
 | New account, dormancy | 25, 45 |
 | Spending, behavior, timing | 25, 20, 15 |
 
-The nine synthetic fraud profiles are `SPEEDSTER`, `HIGH_VALUE`, `ACCOUNT_TAKEOVER`, `CARD_TESTING`, `MONEY_MULE`, `CIRCULAR`, `STRUCTURING`, `DORMANT`, and `COORDINATED`. The eight legitimate profiles are `REGULAR_SHOPPER`, `HIGH_INCOME`, `FREQUENT_SHOPPER`, `BUSINESS`, `SALARY_RECIPIENT`, `OCCASIONAL_HIGH_VALUE`, `NEW_CUSTOMER`, and `INFREQUENT_USER`. For a first demo, set the population and per-tick frequency explicitly so both classes appear.
+The nine synthetic fraud profiles are `SPEEDSTER`, `HIGH_VALUE`, `ACCOUNT_TAKEOVER`, `CARD_TESTING`, `MONEY_MULE`, `CIRCULAR`, `STRUCTURING`, `DORMANT`, and `COORDINATED`. The eight legitimate profiles are `REGULAR_SHOPPER`, `HIGH_INCOME`, `FREQUENT_SHOPPER`, `BUSINESS`, `SALARY_RECIPIENT`, `OCCASIONAL_HIGH_VALUE`, `NEW_CUSTOMER`, and `INFREQUENT_USER`. The default 20-tick dashboard run generates 100 attempts from `HIGH_VALUE`, `ACCOUNT_TAKEOVER`, `REGULAR_SHOPPER`, `HIGH_INCOME`, and `BUSINESS`. Enable other profiles in Bot Management or supply an explicit API population for a custom run.
 
 ## System architecture and data flow
 
@@ -74,7 +79,7 @@ The nine synthetic fraud profiles are `SPEEDSTER`, `HIGH_VALUE`, `ACCOUNT_TAKEOV
 flowchart LR
     UI[React dashboard] -->|Local HTTP| API[Spring Security and controllers]
     API -->|Create, configure, command| Session[Simulation service]
-    Session --> Worker[Tick worker and seeded bot strategies]
+    Session --> Worker[Tick worker and bot strategies]
     Worker --> Transfer[Transfer service]
     API -->|Direct transfer| Transfer
     Transfer -->|Observable account history| Engine[Fraud engine]
@@ -87,7 +92,7 @@ flowchart LR
     Report -->|Read labels and current settlement| DB
 ```
 
-1. Creating a session provisions separate fictional accounts and wallets and saves its initial policy. A seed, tick number, and bot slot determine each action. The 17 profiles include everyday shoppers, payroll recipients, high-value spenders and simulated fraud patterns. A takeover bot's warmup transfer is labeled legitimate.
+1. Creating a session provisions separate fictional accounts and wallets and saves its initial policy. The selected difficulty configures the initial bot lineup and behavior. Easy enables one fraud profile, Normal enables two, and Hard enables four. The 17 profiles include everyday shoppers, payroll recipients, high-value spenders and simulated fraud patterns. A takeover bot's warmup transfer is labeled legitimate.
 2. The tick worker locks the session, plans independent bot actions concurrently, and submits the results in stable slot order. Each attempt gets a deterministic idempotency key and a virtual timestamp. A tick commits the ledger entries, evaluation labels and updated cursor together.
 3. The transfer service locks the sender and recipient in ascending account-ID order. It looks up the sender's idempotency key under that lock. A matching retry returns the original decision and current settlement. Reusing a key with a changed payload returns HTTP 409.
 4. The fraud engine scores observable account and transaction signals, records triggered rules and points, and caps the score at 100. Default thresholds are 40 for CHALLENGE and 70 for BLOCK, both inclusive. ALLOW executes the funds and capacity checks. BLOCK records the attempt. CHALLENGE leaves the balances untouched and creates a pending review.
@@ -156,12 +161,11 @@ All simulation paths below use `/api/simulations/{id}` as their session prefix. 
 
 ### Repeatable demo in Swagger or Postman
 
-On the local server, send this JSON to `POST /api/simulations`. The two profiles always act on their first tick. With the default risk policy, the high-value transfer is challenged and the regular shopper's transfer settles.
+On the local server, send this JSON to `POST /api/simulations`. The two profiles always act on their first tick. With the default risk policy, the high-value transfer is challenged and the regular shopper's transfer settles. Omit `maxTicks` to use the default duration of 20 ticks.
 
 ```json
 {
   "name": "Interview walkthrough",
-  "seed": 42,
   "difficulty": "NORMAL",
   "ticksPerSecond": 2,
   "maxTicks": 3,
@@ -195,7 +199,7 @@ src/main/java/com/fraudarena/
   account/                  Accounts, ownership checks and balance access
   transaction/              Transfer ledger, idempotency, assessment context, reviews and audit
   fraud/                    Observable signals, rule evaluation, weights and thresholds
-  simulation/               Session lifecycle, seeded planners, reporting and CSV export
+  simulation/               Session lifecycle, bot planners, reporting and CSV export
   security/                 Authentication, roles, CORS and current identity
   common/, health/          Money constraints, HTTP errors and health endpoint
 src/main/resources/
@@ -234,7 +238,7 @@ The PostgreSQL tests ran against an isolated native server. Browser writes used 
 - **Idempotency vs concurrency.** The key makes a logical retry identifiable. Ordered row locks serialize competing balance updates. The database uniqueness constraint supplies a final invariant. A database error rolls back both balances and the ledger write.
 - **Assessment vs settlement.** A fraud decision is immutable evidence. A challenge can later pass, fail, expire, be rejected, or fail at settlement. Account balances change only after successful settlement.
 - **Label leakage.** The detector receives amounts and observable account history. Ground truth is written to the evaluation ledger after assessment and is available to authorized reporting. A bot profile can produce both legitimate and fraudulent events.
-- **Two clocks.** Seeded randomness and a virtual clock reproduce activity when settings and interventions match. Wall-clock review, expiry and latency can differ between runs. Mutating configuration mid-run affects later ticks, and reset copies the latest configuration.
+- **Two clocks.** Reset copies the session's latest settings and reproduces bot activity when interventions match. Bot activity uses a virtual clock. Wall-clock review, expiry and latency can differ between runs.
 - **Financial interpretation.** Fraud loss is settled fictional money. Prevented fraud is the face amount stopped by the fraud gate. It is an estimate of exposure and includes expired challenges. High precision with low recall can still leave substantial losses.
-- **Operating limits.** This is a synthetic, single-currency, rule-based simulator. Ground-truth performance describes these bots and settings. The target tick rate is best effort, especially when the database is remote. A session supports 40 bots, 1,000 ticks, and 1–10 requested ticks per second. Dashboard updates use HTTP polling. Large exports hold a read transaction while streaming.
+- **Operating limits.** This is a synthetic, single-currency, rule-based simulator. Ground-truth performance describes these bots and settings. The target tick rate is best effort, especially when the database is remote. The API supports 40 bots, up to 1,000 total ticks, and 1–20 requested ticks per second. Dashboard updates use HTTP polling. Large exports hold a read transaction while streaming.
 - **Identity and history.** The four configured application principals suit a local demo. A deployment with individual analysts would need per-person identity and HTTPS. Legacy transfers have no recoverable decision latency or threshold snapshot. Direct API transfers are outside simulation metrics.

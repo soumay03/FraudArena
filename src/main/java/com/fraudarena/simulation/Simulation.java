@@ -40,7 +40,8 @@ class Simulation {
     @Column(nullable = false, length = 100)
     private String name;
 
-    private long seed;
+    @Column(nullable = false)
+    private long randomKey;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 12)
@@ -49,6 +50,9 @@ class Simulation {
     private int ticksPerSecond;
     private int maxTicks;
     private int currentTick;
+
+    @Column(nullable = false)
+    private boolean defaultBots;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 16)
@@ -87,11 +91,11 @@ class Simulation {
         }
     }
 
-    Simulation(Create config, String ownerPrincipal, UUID resetFrom, Instant now) {
+    Simulation(Create config, String ownerPrincipal, UUID resetFrom, Instant now, boolean defaultBots, long randomKey) {
         this.id = UUID.randomUUID();
         this.ownerPrincipal = ownerPrincipal;
         this.name = config.name().strip();
-        this.seed = config.seed();
+        this.randomKey = randomKey;
         this.difficulty = config.difficulty();
         this.ticksPerSecond = config.ticksPerSecond();
         this.maxTicks = config.maxTicks();
@@ -99,6 +103,7 @@ class Simulation {
         this.createdAt = now;
         this.nextTickAt = now;
         this.resetFrom = resetFrom;
+        this.defaultBots = defaultBots;
     }
 
     void command(Command command, Instant now) {
@@ -154,7 +159,7 @@ class Simulation {
     }
 
     Session response() {
-        return new Session(id, name, seed, difficulty, ticksPerSecond, maxTicks, currentTick, status, createdAt,
+        return new Session(id, name, difficulty, ticksPerSecond, maxTicks, currentTick, status, createdAt,
                 resetFrom);
     }
 

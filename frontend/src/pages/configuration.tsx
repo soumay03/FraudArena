@@ -6,74 +6,76 @@ import { Card } from '@/components/ui/card'
 import { useData, type SessionView } from '@/api'
 import { count, finished, percent, title, type Bot, type BotUpdate, type Difficulty, type Policy, type Settings } from '@/simulation'
 
+const MAX_CHANCE_PER_TICK = 100
+type BotControls = Omit<BotUpdate, 'intensity'>
+
 export function BotManagement({ view }: { view: SessionView }) {
   const { api, session, revision } = view
   const settings = useData<Settings>(api, '/simulations/' + session.id + '/settings', revision)
   const [filter, setFilter] = useState('All')
+  const description = finished(session) ? 'View the saved bot settings for this finished session.' : 'Saved settings take effect on the next tick.'
   return <>
-    {!settings.data && <PageHeading title="Bot management" description="Saved settings take effect on the next tick." />}
+    {!settings.data && <PageHeading title="Bot management" description={description} />}
     <LoadState error={settings.error} loading={!settings.data} />
-    {settings.data && <BotForm key={JSON.stringify(settings.data.bots)} settings={settings.data} view={view} filter={filter} onFilter={setFilter} />}
+    {settings.data && <BotForm key={JSON.stringify(settings.data.bots)} settings={settings.data} view={view} description={description} filter={filter} onFilter={setFilter} />}
   </>
 }
 
-function BotForm({ settings, view, filter, onFilter }: {
-  settings: Settings; view: SessionView; filter: string; onFilter: (filter: string) => void
+function BotForm({ settings, view, description, filter, onFilter }: {
+  settings: Settings; view: SessionView; description: string; filter: string; onFilter: (filter: string) => void
 }) {
   const [drafts, setDrafts] = useState(settings.bots)
   const disabled = view.busy || finished(view.session)
-  const changes = drafts.flatMap(({ slot, enabled, frequency, intensity, difficulty }, index) => {
+  const changes = drafts.flatMap(({ slot, enabled, frequency, difficulty }, index) => {
     const saved = settings.bots[index]
-    return enabled !== saved.enabled || frequency !== saved.frequency || intensity !== saved.intensity || difficulty !== saved.difficulty
-      ? [{ slot, settings: { enabled, frequency, intensity, difficulty } }] : []
+    return enabled !== saved.enabled || frequency !== saved.frequency || difficulty !== saved.difficulty
+      ? [{ slot, settings: { enabled, frequency, intensity: saved.intensity, difficulty } }] : []
   })
-  const invalid = drafts.some(({ frequency, intensity }) =>
-    !Number.isInteger(frequency) || frequency < 1 || frequency > 100 ||
-    !Number.isInteger(intensity) || intensity < 1 || intensity > 5)
+  const invalid = drafts.some(({ frequency }) =>
+    !Number.isInteger(frequency) || frequency < 1 || frequency > MAX_CHANCE_PER_TICK)
 
   return <form onSubmit={event => {
     event.preventDefault()
     if (disabled || invalid || !changes.length) return
     void view.run(() => view.api.post('/simulations/' + view.session.id + '/settings/bots', { bots: changes }), 'Bot settings saved.')
   }}>
-    <PageHeading title="Bot management" description="Saved settings take effect on the next tick." actions={<>
+    <PageHeading title="Bot management" description={description} actions={<>
       <Button variant="outline" disabled={disabled} onClick={() => setDrafts(settings.bots.map(bot => ({
-        ...bot, ...settings.botDefaults[bot.slot],
+        ...bot, ...settings.botDefaults[bot.slot], intensity: bot.intensity,
       })))}><RotateCcw size={15} /> Restore defaults</Button>
       <Button type="submit" disabled={disabled || invalid || !changes.length}><Save size={15} /> Save changes</Button>
     </>} />
     <div className="section-toolbar"><h2>Bot profiles</h2><div className="segmented">{['All', 'Attacker', 'Legitimate'].map(group =>
       <button type="button" key={group} aria-pressed={group === filter} onClick={() => onFilter(group)}>{group}</button>)}</div></div>
-    {invalid && <p className="form-error" role="alert">Use whole numbers from 1 to 100 for chance per tick and 1 to 5 for intensity.</p>}
+    {invalid && <p className="form-error" role="alert">Use whole numbers from 1 to {MAX_CHANCE_PER_TICK} for chance per tick.</p>}
     <div className="bot-grid">{drafts.filter(bot => filter === 'All' || bot.attacker === (filter === 'Attacker')).map(bot =>
       <BotCard key={bot.slot} bot={bot} view={view} onChange={patch => setDrafts(current =>
         current.map(draft => draft.slot === bot.slot ? { ...draft, ...patch } : draft))} />)}</div>
   </form>
 }
 
-function BotCard({ bot, view, onChange }: { bot: Bot; view: SessionView; onChange: (patch: Partial<BotUpdate>) => void }) {
+function BotCard({ bot, view, onChange }: { bot: Bot; view: SessionView; onChange: (patch: Partial<BotControls>) => void }) {
   const m = view.report?.bots.find(row => row.slot === bot.slot)?.metrics
   const tone = bot.attacker ? 'rose' : 'teal'
   return <Card className="bot-card">
     <div className="bot-head"><span className={'bot-avatar tone-' + tone}>{bot.attacker ? <Crosshair /> : <BotIcon />}</span>
       <div><h2>{title(bot.profile)}</h2><Badge tone={tone}>{bot.attacker ? 'Attacker' : 'Legitimate'} · Slot {bot.slot}</Badge></div></div>
-    {m && <div className="bot-stats"><div><span>Transfers</span><strong>{count(m.attempts)}</strong></div>
+    {m && <div className="bot-stats"><div><span>Allowed</span><strong>{count(m.decisions.ALLOW ?? 0)}</strong></div>
       <div><span>Challenged</span><strong>{count(m.decisions.CHALLENGE ?? 0)}</strong></div><div><span>Blocked</span><strong>{count(m.decisions.BLOCK ?? 0)}</strong></div></div>}
     <fieldset className="form-stack" disabled={view.busy || finished(view.session)}>
       <label><input type="checkbox" checked={bot.enabled} onChange={e => onChange({ enabled: e.target.checked })} /> Enabled</label>
       <label className="field">Difficulty<select className="select-control" value={bot.difficulty} onChange={e => onChange({ difficulty: e.target.value as Difficulty })}>
         {['EASY', 'NORMAL', 'HARD'].map(d => <option value={d} key={d}>{title(d)}</option>)}</select></label>
-      <label className="field">Chance per tick (%)<input type="number" min="1" max="100" required className="number-control" value={bot.frequency || ''}
-        onChange={e => onChange({ frequency: Number(e.target.value) })} /></label>
-      <label className="field">Intensity<input type="number" min="1" max="5" required className="number-control" value={bot.intensity || ''}
-        onChange={e => onChange({ intensity: Number(e.target.value) })} /></label>
+      <label className="field">Chance per tick (%)<input type="number" min="1" max={MAX_CHANCE_PER_TICK} required className="number-control" value={bot.frequency || ''}
+        onChange={e => onChange({ frequency: Math.min(Number(e.target.value), MAX_CHANCE_PER_TICK) })} /></label>
     </fieldset>
   </Card>
 }
 
 export function DetectionEngine({ view }: { view: SessionView }) {
   const settings = useData<Settings>(view.api, '/simulations/' + view.session.id + '/settings', view.revision)
-  return <><PageHeading title="Detection engine" description="Tune the scoring policy for future transfers in this simulation." />
+  const description = finished(view.session) ? 'View the saved detection policy for this finished session.' : 'Tune the scoring policy for future transfers in this simulation.'
+  return <><PageHeading title="Detection engine" description={description} />
     <LoadState error={settings.error} loading={!settings.data} />
     {settings.data && <PolicyForm key={JSON.stringify(settings.data.policy)} view={view} settings={settings.data} />}</>
 }

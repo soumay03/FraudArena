@@ -20,17 +20,17 @@ function EvaluationFacts({ values }: { values: string[][] }) {
   )}</dl>
 }
 
-function PaymentOutcomes({ title, blocked, allowed }: { title: string; blocked: number; allowed: number }) {
-  const total = blocked + allowed
-  const ring = total ? `conic-gradient(var(--decision-block) ${blocked / total * 100}%, var(--decision-allow) 0)` : undefined
+function PaymentOutcomes({ title, stopped, allowed }: { title: string; stopped: number; allowed: number }) {
+  const total = stopped + allowed
+  const ring = total ? `conic-gradient(var(--decision-block) ${stopped / total * 100}%, var(--decision-allow) 0)` : undefined
   return <section className="evaluation-block payment-outcomes" aria-label={title}>
     <h3>{title}</h3>
     <dl className="payment-counts">
-      <div><dt><i className="legend-dot outcome-blocked" />Blocked</dt><dd>{count(blocked)}</dd></div>
+      <div><dt><i className="legend-dot outcome-blocked" />Stopped</dt><dd>{count(stopped)}</dd></div>
       <div><dt><i className="legend-dot outcome-allowed" />Allowed</dt><dd>{count(allowed)}</dd></div>
     </dl>
     <div className="payment-ring" style={{ background: ring }} role="img"
-      aria-label={title + ': ' + count(blocked) + ' blocked, ' + count(allowed) + ' allowed'}>
+      aria-label={title + ': ' + count(stopped) + ' stopped, ' + count(allowed) + ' allowed'}>
       <div><strong>{count(total)}</strong><span>Final decisions</span></div>
     </div>
   </section>
@@ -76,8 +76,8 @@ export function ArenaEvaluation({ metrics: m }: { metrics: Metrics }) {
     <PanelHeader title="Performance evaluation" description={count(finalized) + ' final fraud decisions · ' + count(m.latencySamples) + ' measured decisions'} />
     <div className="arena-evaluation-body">
       <div className="payment-outcome-grid">
-        <PaymentOutcomes title="Fraud payments" blocked={m.truePositives} allowed={m.falseNegatives} />
-        <PaymentOutcomes title="Genuine payments" blocked={m.falsePositives} allowed={m.trueNegatives} />
+        <PaymentOutcomes title="Fraud payments" stopped={m.truePositives} allowed={m.falseNegatives} />
+        <PaymentOutcomes title="Genuine payments" stopped={m.falsePositives} allowed={m.trueNegatives} />
         <aside className="evaluation-block pending-challenges">
           <dl><dt>Pending challenges</dt><dd>{count(m.pendingChallenges)}</dd></dl>
           <p>Challenges count toward final results after resolution.</p>
@@ -88,7 +88,7 @@ export function ArenaEvaluation({ metrics: m }: { metrics: Metrics }) {
       <details className="evaluation-details">
         <summary>Detailed metrics</summary>
         <EvaluationFacts values={Object.values(diagnosticValues(m))} />
-        <p className="panel-note">The balanced score gives fraud recall and genuine acceptance equal weight. A dash means the metric has insufficient data.</p>
+        <p className="panel-note">Stopped includes blocks, rejected challenges, and expired challenges. Allowed covers attempts that passed fraud checks. The balanced score gives fraud recall and genuine acceptance equal weight. A dash means the metric has insufficient data.</p>
       </details>
     </div>
   </Card>

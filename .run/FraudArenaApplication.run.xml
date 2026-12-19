@@ -1,0 +1,11 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="Fraud Arena" type="Application" factoryName="Application">
+    <option name="MAIN_CLASS_NAME" value="com.fraudarena.FraudArenaApplication" />
+    <module name="fraud-arena" />
+    <option name="VM_PARAMETERS" value="-XX:TieredStopAtLevel=1" />
+    <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$" />
+    <method v="2">
+      <option name="Make" enabled="true" />
+    </method>
+  </configuration>
+</component>

@@ -48,12 +48,12 @@ class SimulationWorker {
         var policy = simulation.policy(properties.defaultPolicy());
         var startedAt = Instant.now();
         int tick = simulation.getCurrentTick();
-        long seed = simulation.getSeed();
+        long randomKey = simulation.getRandomKey();
         var bots = ledger.bots(simulationId);
         var wallets = ledger.wallets(simulationId);
         // Planners perform no I/O. The session transaction applies results in slot and action order.
         var plans = planners.submit(() -> bots.parallelStream().filter(Bot::enabled)
-                .map(bot -> new Plan(bot, strategies.plan(seed, bot, tick, wallets)))
+                .map(bot -> new Plan(bot, strategies.plan(randomKey, bot, tick, wallets)))
                 .toList()).join();
 
         for (var plan : plans) {

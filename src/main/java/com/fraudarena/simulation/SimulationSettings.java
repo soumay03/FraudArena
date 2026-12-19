@@ -16,6 +16,8 @@ public final class SimulationSettings {
 
     static final int MAX_BOTS = 40;
     static final int DEFAULT_INTENSITY = 1;
+    static final int DEFAULT_MAX_TICKS = 20;
+    static final int MAX_TICKS_PER_SECOND = 20;
     static final int MAX_EVENTS_PER_BOT = 8;
     static final Instant EPOCH = Instant.parse("2025-01-01T10:00:00Z");
 
@@ -44,10 +46,13 @@ public final class SimulationSettings {
         }
     }
 
-    public record Create(@NotBlank @Size(max = 100) String name, @NotNull Long seed,
-                         @NotNull Difficulty difficulty, @Min(1) @Max(10) int ticksPerSecond,
-                         @Min(1) @Max(1000) int maxTicks,
+    public record Create(@NotBlank @Size(max = 100) String name,
+                         @NotNull Difficulty difficulty, @Min(1) @Max(MAX_TICKS_PER_SECOND) int ticksPerSecond,
+                         @Min(1) @Max(1000) Integer maxTicks,
                          @Size(min = 1, max = MAX_BOTS) List<@NotNull @Valid Population> population) {
+        public Create {
+            maxTicks = maxTicks == null ? DEFAULT_MAX_TICKS : maxTicks;
+        }
     }
 
     public record Population(@NotNull Profile profile, @Min(1) @Max(MAX_BOTS) int count,
@@ -55,10 +60,10 @@ public final class SimulationSettings {
                              Difficulty difficulty, Boolean enabled) {
     }
 
-    public record Command(@NotNull Action action, @Min(1) @Max(10) Integer ticksPerSecond) {
+    public record Command(@NotNull Action action, @Min(1) @Max(MAX_TICKS_PER_SECOND) Integer ticksPerSecond) {
     }
 
-    public record Session(UUID id, String name, long seed, Difficulty difficulty, int ticksPerSecond, int maxTicks,
+    public record Session(UUID id, String name, Difficulty difficulty, int ticksPerSecond, int maxTicks,
                           int currentTick, Status status, Instant createdAt, UUID resetFrom) {
     }
 

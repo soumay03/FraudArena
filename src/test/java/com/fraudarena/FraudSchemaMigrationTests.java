@@ -1,6 +1,7 @@
 package com.fraudarena;
 
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.MigrationVersion;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -17,7 +18,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class FraudSchemaMigrationTests {
 
     @Test
-    void upgradesExistingTransfersAndKeepsTheirOriginalOutcomeAndIdempotencyKey() {
+    void upgradesExistingTransfersAndPreservesSimulationProgress() {
         String mainUrl = System.getenv("ARENA_TEST_DB_URL");
         var database = new SingleConnectionDataSource(
                 "jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=PostgreSQL", "sa", "", true);
@@ -57,9 +58,20 @@ class FraudSchemaMigrationTests {
                         (sender_id, receiver_id, amount, created_at, status, idempotency_key, fraud_outcome, fraud_score)
                     VALUES (1, 2, 10000, CURRENT_TIMESTAMP, 'BLOCKED', ?, 'BLOCK', 120)
                     """, UUID.randomUUID());
-            Flyway.configure().dataSource(database).defaultSchema("fraud_arena")
-                    .locations("classpath:db/migrations").baselineOnMigrate(true).baselineVersion("1")
-                    .load().migrate();
+            var migrations = Flyway.configure().dataSource(database).defaultSchema("fraud_arena")
+                    .locations("classpath:db/migrations").baselineOnMigrate(true).baselineVersion("1");
+            migrations.target("5").load().migrate();
+            UUID existingSession = UUID.randomUUID();
+            jdbc.update("""
+                    INSERT INTO fraud_arena.simulations (id, owner_principal, name, seed, difficulty,
+                        ticks_per_second, max_ticks, current_tick, status, created_at, next_tick_at)
+                    VALUES (?, 'operator', 'Existing run', 42, 'NORMAL', 8, 20, 4, 'PAUSED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                    """, existingSession);
+            migrations.target(MigrationVersion.LATEST).load().migrate();
+
+            assertThat(jdbc.queryForMap("""
+                    SELECT random_key, ticks_per_second, current_tick, status FROM fraud_arena.simulations WHERE id = ?
+                    """, existingSession)).containsValues(42L, 8, 4, "PAUSED");
 
             var original = jdbc.queryForMap("""
                     SELECT status, amount, fraud_outcome, fraud_score FROM fraud_arena.transfers
