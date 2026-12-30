@@ -4,7 +4,7 @@ import type { Account, Report, Session } from './simulation'
 export class ArenaApi {
   private async request(path: string, signal?: AbortSignal, body?: unknown) {
     const response = await fetch('/api' + path, {
-      method: body === undefined ? 'GET' : 'POST', signal, credentials: 'omit', cache: 'no-store',
+      method: body === undefined ? 'GET' : 'POST', signal, credentials: 'same-origin', cache: 'no-store',
       headers: { 'X-Requested-With': 'XMLHttpRequest',
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -12,7 +12,7 @@ export class ArenaApi {
     if (!response.ok) {
       const detail = await response.json().catch(() => null)
       throw new Error(detail?.errors?.map((field: { field: string; message: string }) => field.field + ' ' + field.message).join(', ')
-        || detail?.detail || ({ 401: 'Open the dashboard using its local address.', 403: 'This action is not allowed.',
+        || detail?.detail || ({ 401: 'Reload the dashboard and sign in if prompted.', 403: 'This action is not allowed.',
           404: 'This resource could not be found.' } as Record<number, string>)[response.status] || 'Server returned HTTP ' + response.status)
     }
     return response

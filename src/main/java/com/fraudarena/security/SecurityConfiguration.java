@@ -34,7 +34,10 @@ import java.util.List;
 class SecurityConfiguration {
 
     @Bean
-    SecurityFilterChain arenaSecurity(HttpSecurity http) {
+    SecurityFilterChain arenaSecurity(HttpSecurity http, @Value("${arena.security.hosted:false}") boolean hosted) {
+        if (!hosted) {
+            http.addFilterAfter(new LocalWorkspaceAccess(), BasicAuthenticationFilter.class);
+        }
         return http
                 .cors(Customizer.withDefaults())
                 // JSON writes require a cross-origin preflight. Keep CSRF protection for form and text requests.
@@ -44,22 +47,28 @@ class SecurityConfiguration {
                 .requestCache(cache -> cache.disable())
                 .logout(logout -> logout.disable())
                 .httpBasic(Customizer.withDefaults())
-                .addFilterAfter(new LocalWorkspaceAccess(), BasicAuthenticationFilter.class)
-                .authorizeHttpRequests(routes -> routes
-                        .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
-                        .requestMatchers(HttpMethod.GET, "/", "/index.html", "/assets/**", "/arena-icon.svg",
-                                "/api/health", "/actuator/health", "/swagger-ui.html",
-                                "/swagger-ui/**", "/v3/api-docs/**", "/v3/api-docs.yaml").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/transfers/*/review").hasAnyRole("ADMIN", "REVIEWER")
-                        .requestMatchers(HttpMethod.POST, "/api/simulations/*/transfers/*/review")
-                        .hasAnyRole("ADMIN", "REVIEWER")
-                        .requestMatchers(HttpMethod.POST, "/api/simulations", "/api/simulations/*/commands", "/api/simulations/*/delete",
-                                "/api/simulations/*/settings/**", "/api/simulations/*/transfers/*/verify").hasAnyRole("ADMIN", "OPERATOR")
-                        .requestMatchers("/api/simulations/**").hasAnyRole("ADMIN", "OPERATOR", "REVIEWER")
-                        .requestMatchers(HttpMethod.POST, "/api/accounts", "/api/transfers", "/api/transfers/*/verify")
-                        .hasAnyRole("ADMIN", "USER", "OPERATOR")
-                        .requestMatchers("/api/**").authenticated()
-                        .anyRequest().denyAll())
+                .authorizeHttpRequests(routes -> {
+                    routes.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll();
+                    if (hosted) {
+                        routes.requestMatchers(HttpMethod.GET, "/", "/index.html")
+                                .hasAnyRole("ADMIN", "OPERATOR", "REVIEWER");
+                    } else {
+                        routes.requestMatchers(HttpMethod.GET, "/", "/index.html").permitAll();
+                    }
+                    routes.requestMatchers(HttpMethod.GET, "/assets/**", "/arena-icon.svg", "/api/health",
+                                    "/actuator/health", "/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**",
+                                    "/v3/api-docs.yaml").permitAll()
+                            .requestMatchers(HttpMethod.POST, "/api/transfers/*/review").hasAnyRole("ADMIN", "REVIEWER")
+                            .requestMatchers(HttpMethod.POST, "/api/simulations/*/transfers/*/review")
+                            .hasAnyRole("ADMIN", "REVIEWER")
+                            .requestMatchers(HttpMethod.POST, "/api/simulations", "/api/simulations/*/commands", "/api/simulations/*/delete",
+                                    "/api/simulations/*/settings/**", "/api/simulations/*/transfers/*/verify").hasAnyRole("ADMIN", "OPERATOR")
+                            .requestMatchers("/api/simulations/**").hasAnyRole("ADMIN", "OPERATOR", "REVIEWER")
+                            .requestMatchers(HttpMethod.POST, "/api/accounts", "/api/transfers", "/api/transfers/*/verify")
+                            .hasAnyRole("ADMIN", "USER", "OPERATOR")
+                            .requestMatchers("/api/**").authenticated()
+                            .anyRequest().denyAll();
+                })
                 .build();
     }
 
@@ -70,10 +79,14 @@ class SecurityConfiguration {
 
     @Bean
     InMemoryUserDetailsManager users(BCryptPasswordEncoder encoder,
+            @Value("${arena.security.hosted:false}") boolean hosted,
             @Value("${arena.security.admin-password}") String admin,
             @Value("${arena.security.operator-password}") String operator,
             @Value("${arena.security.reviewer-password}") String reviewer,
             @Value("${arena.security.user-password}") String user) {
+        if (hosted && admin.isBlank()) {
+            throw new IllegalArgumentException("FRAUD_ARENA_ADMIN_PASSWORD is required in hosted mode");
+        }
         var users = new InMemoryUserDetailsManager();
         add(users, encoder, "admin", admin);
         add(users, encoder, "operator", operator);

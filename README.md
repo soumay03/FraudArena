@@ -39,6 +39,25 @@ You'll need **JDK 21**, **Node.js 22 or newer with npm**, and a **PostgreSQL dat
 
 4. Open the [dashboard](http://127.0.0.1:8080/). In **Simulation Center**, create a **Normal** session, then click **Start simulation** in **Live Fraud Arena**. With default settings, the run generates **100 transfer attempts in 20 simulation steps**. Open **Review centre** to see the decisions or **Fraud investigation** to resolve a challenge.
 
+## Deploy on Render
+
+The Docker image serves the React dashboard and Spring Boot API from one HTTPS address. Render runs the app and Supabase stores the simulations.
+
+1. In [Supabase](https://supabase.com/dashboard), open your project. Use **Connect → Session pooler** for the database host and username. In **Database Settings → SSL Configuration**, download the database CA certificate. [Supabase connection guide](https://supabase.com/docs/guides/database/psql)
+2. In the [Render Dashboard](https://dashboard.render.com/), select **New → Blueprint** and connect `soumay03/FraudArena`. Select the `feature/deployment` branch and use the `render.yaml` Blueprint. Enter these values when prompted. [Render Blueprint guide](https://render.com/docs/infrastructure-as-code)
+
+   | Setting | Value |
+   | --- | --- |
+   | `FRAUD_ARENA_DB_URL` | `jdbc:postgresql://<pooler-host>:5432/postgres?sslmode=verify-full&sslrootcert=/etc/secrets/supabase-ca.crt` |
+   | `FRAUD_ARENA_DB_USERNAME` | The username shown under Session pooler, including the project reference |
+   | `FRAUD_ARENA_DB_PASSWORD` | Your Supabase database password |
+   | `FRAUD_ARENA_ADMIN_PASSWORD` | A new password from your password manager, between 12 and 72 UTF-8 bytes |
+
+3. Open the new service in Render and go to **Environment → Secret Files → Add file**. Name it `supabase-ca.crt`, paste the certificate contents, then select **Save and deploy**. The app needs the certificate before it can connect to Supabase. If its first build is still in progress, use **Save, rebuild, and deploy**. [Render secret files](https://render.com/docs/configure-environment-variables#secret-files)
+4. Once Render shows **Live**, open the service's `onrender.com` URL. Sign in as `admin` with the password you set in Render. Create a **Normal** simulation, run it, then reload the dashboard to verify that the session is still there.
+
+The free web service sleeps after 15 minutes without traffic. Allow about a minute for the first visit after it sleeps. [Render free tier](https://render.com/docs/free)
+
 ## How it works
 
 The React dashboard calls a Spring Boot API that runs simulations, processes transfers, and serves reports. PostgreSQL stores the session settings, account balances, transfer decisions, and review history. [Frontend source](frontend/src)

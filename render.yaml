@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: fraud-arena
+    runtime: docker
+    plan: free
+    branch: feature/deployment
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /actuator/health
+    envVars:
+      - key: FRAUD_ARENA_DB_URL
+        sync: false
+      - key: FRAUD_ARENA_DB_USERNAME
+        sync: false
+      - key: FRAUD_ARENA_DB_PASSWORD
+        sync: false
+      - key: FRAUD_ARENA_ADMIN_PASSWORD
+        sync: false
